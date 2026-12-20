@@ -135,7 +135,7 @@ function renderSpeakerBarChartSvg(speakers) {
   `;
 }
 
-export async function renderDashboard(container, { user, navigate, query }) {
+export async function renderDashboard(container, { user, navigate, query, toggleTheme }) {
   if (!user) {
     navigate('/auth/login?next=%2Fdashboard');
     return;
@@ -167,7 +167,10 @@ export async function renderDashboard(container, { user, navigate, query }) {
             <h1>Admin <span>Console</span></h1>
             <p>Central curation control center — speaker uploads &amp; edits, FAQ editing, booking pipeline, analytics, and audit logs.</p>
           </div>
-          <span class="badge badge-accent">Admin: ${escapeHtml(user.fullName)}</span>
+          <div class="flex-gap">
+            <span class="badge badge-accent">Admin: ${escapeHtml(user.fullName)}</span>
+            <button type="button" class="icon-btn" id="dash-theme-toggle" title="${document.documentElement.getAttribute('data-theme') === 'dark' ? 'Switch to Lemon Light theme' : 'Switch to Dark theme'}" aria-label="${document.documentElement.getAttribute('data-theme') === 'dark' ? 'Switch to Lemon Light theme' : 'Switch to Dark theme'}">${document.documentElement.getAttribute('data-theme') === 'dark' ? icons.sun : icons.moon}</button>
+          </div>
         </div>
 
         <div class="tabs" id="admin-tabs">
@@ -196,6 +199,7 @@ export async function renderDashboard(container, { user, navigate, query }) {
       </div>
     `;
 
+    document.getElementById('dash-theme-toggle')?.addEventListener('click', () => toggleTheme?.());
     document.getElementById('admin-tabs').addEventListener('click', (e) => {
       const btn = e.target.closest('[data-tab]');
       if (!btn) return;

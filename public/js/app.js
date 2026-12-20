@@ -47,8 +47,12 @@ function applyTheme(rawTheme) {
   const themeText = theme === 'dark' ? 'Dark' : 'Lemon Light';
   if (footerThemeLabel) footerThemeLabel.textContent = themeText;
   if (footerThemeToggle) footerThemeToggle.setAttribute('aria-label', nextLabel);
-  const drawerThemeLabel = document.getElementById('lnav-theme-label');
-  if (drawerThemeLabel) drawerThemeLabel.textContent = themeText;
+  const dashThemeBtn = document.getElementById('dash-theme-toggle');
+  if (dashThemeBtn) {
+    dashThemeBtn.innerHTML = theme === 'dark' ? icons.sun : icons.moon;
+    dashThemeBtn.setAttribute('title', nextLabel);
+    dashThemeBtn.setAttribute('aria-label', nextLabel);
+  }
   if (themeColorMeta) {
     themeColorMeta.setAttribute('content', theme === 'dark' ? '#0d0d10' : '#fcfbe8');
   }
@@ -124,11 +128,10 @@ async function openNotificationsModal() {
   });
 }
 
-// Left-hand side merged 3-line navigation drawer (houses all navigation, search, shortlist, theme, notifications & account controls)
+// Left-hand side merged 3-line navigation drawer (houses navigation, search, shortlist, notifications & account controls — theme toggle lives in dashboards)
 function openLeftNav() {
   const isAdmin = Boolean(currentUser && currentUser.roles.includes('SUPER_ADMIN'));
   const path = window.location.pathname;
-  const currentTheme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'Dark' : 'Lemon Light';
   const userInitials = currentUser
     ? currentUser.fullName.split(' ').map((w) => w[0]).slice(0, 2).join('').toUpperCase()
     : '';
@@ -161,11 +164,6 @@ function openLeftNav() {
         `
             : ''
         }
-
-        <div class="left-nav-section">
-          <div class="left-nav-heading">Appearance</div>
-          <button type="button" class="left-nav-link" id="lnav-theme-toggle"><span>Theme</span><span class="badge badge-neutral" id="lnav-theme-label">${escapeHtml(currentTheme)}</span></button>
-        </div>
       </div>
 
       <div class="left-nav-footer">
@@ -218,9 +216,6 @@ function openLeftNav() {
       document.getElementById('lnav-notifications')?.addEventListener('click', () => {
         wrapClose();
         openNotificationsModal();
-      });
-      document.getElementById('lnav-theme-toggle')?.addEventListener('click', () => {
-        toggleTheme();
       });
       const userToggle = document.getElementById('lnav-user-toggle');
       const userMenu = document.getElementById('lnav-user-menu');
@@ -443,6 +438,7 @@ async function renderCurrentRoute() {
       user: currentUser,
       navigate,
       refreshAuth,
+      toggleTheme,
       onAuthChange: async (user) => {
         currentUser = user;
         renderHeaderAuth();

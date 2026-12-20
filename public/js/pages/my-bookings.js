@@ -4,13 +4,14 @@ import {
   escapeHtml,
   formatCurrency,
   formatDate,
+  icons,
   openModal,
   renderMiniProgress,
   showToast,
   statusBadge,
 } from '../ui.js';
 
-export async function renderMyBookings(container, { user, query, navigate, refreshAuth }) {
+export async function renderMyBookings(container, { user, query, navigate, refreshAuth, toggleTheme }) {
   if (!user) {
     navigate('/auth/login');
     return;
@@ -61,6 +62,7 @@ export async function renderMyBookings(container, { user, query, navigate, refre
             ${hasSpeakerProfile ? `<a href="/speakers/${encodeURIComponent(user.speaker.slug || user.speaker.id)}" class="btn btn-secondary btn-sm" data-link>Public Calendar →</a>` : ''}
             <button type="button" class="btn btn-secondary btn-sm" id="mb-ticket-btn">Support Ticket</button>
             ${!isSpeaker ? `<a href="/request" class="btn btn-primary btn-sm" data-link>+ New Request</a>` : ''}
+            <button type="button" class="icon-btn" id="dash-theme-toggle" title="${document.documentElement.getAttribute('data-theme') === 'dark' ? 'Switch to Lemon Light theme' : 'Switch to Dark theme'}" aria-label="${document.documentElement.getAttribute('data-theme') === 'dark' ? 'Switch to Lemon Light theme' : 'Switch to Dark theme'}">${document.documentElement.getAttribute('data-theme') === 'dark' ? icons.sun : icons.moon}</button>
           </div>
         </div>
 
@@ -76,6 +78,7 @@ export async function renderMyBookings(container, { user, query, navigate, refre
       </div>
     `;
 
+    document.getElementById('dash-theme-toggle')?.addEventListener('click', () => toggleTheme?.());
     document.getElementById('mb-tabs').addEventListener('click', (e) => {
       const btn = e.target.closest('[data-tab]');
       if (!btn) return;
