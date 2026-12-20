@@ -2,6 +2,7 @@
 node_modules/
 .next/
 .kilo/
+.vercel/
 
 # Environment
 .env
@@ -29,3 +30,6 @@ npm-debug.log*
 # OS & editor
 .DS_Store
 Thumbs.db
+
+.vercel
+.env*

@@ -180,3 +180,12 @@ if (isDirectRun) {
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 }
+
+// Default export for Vercel Node.js serverless runtime (lazy singleton server)
+let vercelServer = null;
+export default function handler(req, res) {
+  if (!vercelServer) {
+    vercelServer = createServer({ quiet: true });
+  }
+  vercelServer.emit('request', req, res);
+}
