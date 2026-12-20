@@ -19,9 +19,9 @@ export async function apiRequest(url, options = {}) {
     });
   } catch (err) {
     if (err.name === 'AbortError') {
-      throw new Error('Server request timed out. Please refresh or check if the Node server is running.');
+      throw new Error('Server request timed out. Please refresh and try again.');
     }
-    throw new Error('Unable to reach server. Make sure the Node server is running on http://127.0.0.1:3000.');
+    throw new Error('Unable to reach server. Please check your connection and try again.');
   } finally {
     clearTimeout(timer);
   }

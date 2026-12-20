@@ -97,6 +97,12 @@ export function createServer({ dbPath = config.dbPath, autoSeed = config.autoSee
       }
 
       if (pathname !== '/' && path.extname(pathname)) {
+        if (pathname.startsWith('/uploads/')) {
+          const uploadRel = pathname.slice('/uploads'.length);
+          if (fs.existsSync(config.uploadsDir) && serveStaticFile(res, config.uploadsDir, uploadRel, { forceSandbox: true })) {
+            return;
+          }
+        }
         const served = serveStaticFile(res, config.publicDir, pathname);
         if (served) return;
         sendJson(res, 404, { error: 'Asset not found' });
@@ -184,8 +190,17 @@ if (isDirectRun) {
 // Default export for Vercel Node.js serverless runtime (lazy singleton server)
 let vercelServer = null;
 export default function handler(req, res) {
-  if (!vercelServer) {
-    vercelServer = createServer({ quiet: true });
+  try {
+    if (!vercelServer) {
+      vercelServer = createServer({ quiet: true });
+    }
+    vercelServer.emit('request', req, res);
+  } catch (err) {
+    console.error('[vercel] Server init error:', err);
+    if (!res.headersSent) {
+      sendJson(res, 500, { error: 'Server initialization failed' });
+    } else if (!res.writableEnded) {
+      res.end();
+    }
   }
-  vercelServer.emit('request', req, res);
 }

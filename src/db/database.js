@@ -7,7 +7,6 @@ import { ensureEncryptionKeyRegistry } from '../utils/encryption.js';
 let dbInstance = null;
 
 const SCHEMA_SQL = `
-PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
 
 -- 1. profiles
@@ -428,10 +427,22 @@ export function getDb(customPath = config.dbPath) {
   if (customPath !== ':memory:') {
     fs.mkdirSync(path.dirname(customPath), { recursive: true });
   }
-  dbInstance = new DatabaseSync(customPath);
-  dbInstance.exec(SCHEMA_SQL);
-  applyMigrations(dbInstance);
-  return dbInstance;
+  const db = new DatabaseSync(customPath);
+  try {
+    db.exec('PRAGMA busy_timeout = 5000;');
+    try {
+      db.exec('PRAGMA journal_mode = WAL;');
+    } catch {
+      db.exec('PRAGMA journal_mode = DELETE;');
+    }
+    db.exec(SCHEMA_SQL);
+    applyMigrations(db);
+    dbInstance = db;
+    return dbInstance;
+  } catch (err) {
+    try { db.close(); } catch { /* ignore */ }
+    throw err;
+  }
 }
 
 function ensureColumn(db, table, column, definition) {

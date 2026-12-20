@@ -133,7 +133,7 @@ export function getClientIp(req) {
   return remote.startsWith('::ffff:') ? remote.slice(7) : remote;
 }
 
-export function serveStaticFile(res, rootDir, relativePath) {
+export function serveStaticFile(res, rootDir, relativePath, { forceSandbox = false } = {}) {
   const resolvedRoot = fs.realpathSync(path.resolve(rootDir));
   const candidatePath = path.resolve(resolvedRoot, '.' + relativePath);
   if (candidatePath !== resolvedRoot && !candidatePath.startsWith(resolvedRoot + path.sep)) {
@@ -160,7 +160,7 @@ export function serveStaticFile(res, rootDir, relativePath) {
   const cacheControl = !config.isProduction || ext === '.html' ? 'no-cache' : 'public, max-age=3600';
   const data = fs.readFileSync(safePath);
   const headers = securityHeaders();
-  if (relativePath.startsWith('/uploads/')) {
+  if (forceSandbox || relativePath.startsWith('/uploads/')) {
     headers['Content-Security-Policy'] = 'sandbox; default-src \'none\'';
     headers['Content-Disposition'] = 'inline';
   }

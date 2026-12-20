@@ -270,7 +270,7 @@ export function registerAuthRoutes(router) {
     }
 
     const ext = mime === 'image/png' ? '.png' : mime === 'image/jpeg' ? '.jpg' : '.webp';
-    const uploadDir = path.join(config.publicDir, 'uploads');
+    const uploadDir = config.uploadsDir;
     fs.mkdirSync(uploadDir, { recursive: true });
     const filename = `avatar-${uuid()}${ext}`;
     fs.writeFileSync(path.join(uploadDir, filename), buffer);

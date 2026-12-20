@@ -29,18 +29,25 @@ function loadEnvFile(filePath) {
   }
 }
 
-loadEnvFile(path.join(ROOT_DIR, '.env'));
+const isVercel = Boolean(process.env.VERCEL);
+if (!isVercel) {
+  loadEnvFile(path.join(ROOT_DIR, '.env'));
+}
 
-const nodeEnv = process.env.NODE_ENV || 'development';
+const nodeEnv = (process.env.NODE_ENV || 'development').trim();
 const isProduction = nodeEnv === 'production';
 
-const configuredSecret = process.env.JWT_SECRET;
+const configuredSecret = (process.env.JWT_SECRET || '').trim();
 if (isProduction && (!configuredSecret || configuredSecret.length < 32 || configuredSecret === 'change-me-to-a-strong-random-secret')) {
   throw new Error('[config] FATAL: JWT_SECRET must be set to a cryptographically strong value (>= 32 chars) in production.');
 }
 
-const rawDbPath = process.env.DB_PATH || (process.env.VERCEL ? '/tmp/speaker-booker.db' : './data/speaker-booker.db');
-const dbPath = path.isAbsolute(rawDbPath) ? rawDbPath : path.resolve(ROOT_DIR, rawDbPath);
+const envDbPath = (process.env.DB_PATH || '').trim();
+const rawDbPath = isVercel
+  ? (envDbPath && (envDbPath === ':memory:' || envDbPath.startsWith('/tmp/')) ? envDbPath : '/tmp/speaker-booker.db')
+  : (envDbPath || './data/speaker-booker.db');
+const dbPath = rawDbPath === ':memory:' || path.isAbsolute(rawDbPath) ? rawDbPath : path.resolve(ROOT_DIR, rawDbPath);
+const uploadsDir = isVercel ? '/tmp/uploads' : path.join(ROOT_DIR, 'public', 'uploads');
 
 const razorpayKeyId = process.env.RAZORPAY_KEY_ID || '';
 const razorpayKeySecret = process.env.RAZORPAY_KEY_SECRET || '';
@@ -58,17 +65,17 @@ const redisCloudAccountKey = (process.env.REDIS_CLOUD_ACCOUNT_KEY || '').trim();
 const redisCloudUserKey = (process.env.REDIS_CLOUD_USER_KEY || '').trim();
 const dataEncryptionKeyHex = (process.env.DATA_ENCRYPTION_KEY || '').trim();
 const dataEncryptionKeyId = (process.env.DATA_ENCRYPTION_KEY_ID || 'k1').trim();
-const smtpHost = process.env.SMTP_HOST || 'smtp-relay.brevo.com';
+const smtpHost = (process.env.SMTP_HOST || 'smtp-relay.brevo.com').trim();
 const githubClientId = (process.env.GITHUB_CLIENT_ID || '').trim();
 const githubClientSecret = (process.env.GITHUB_CLIENT_SECRET || '').trim();
-const smtpPort = Number(process.env.SMTP_PORT || 587);
+const smtpPort = Number((process.env.SMTP_PORT || '587').trim());
 const smtpUser = (process.env.SMTP_USER || '').trim();
 const smtpPass = (process.env.SMTP_PASS || '').replace(/\s+/g, '');
 const smtpFrom = (process.env.SMTP_FROM || '').trim() || (smtpUser ? `Speaker Booker <${smtpUser}>` : 'Speaker Booker <noreply@speakerbooker.com>');
 
-const port = Number(process.env.PORT || 3000);
-const appUrl = process.env.APP_URL || `http://localhost:${port}`;
-const rawOrigins = process.env.ALLOWED_ORIGINS || `${appUrl},http://127.0.0.1:${port},http://localhost:${port}`;
+const port = Number((process.env.PORT || '3000').trim());
+const appUrl = (process.env.APP_URL || (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL.trim()}` : `http://localhost:${port}`)).trim().replace(/\/$/, '');
+const rawOrigins = (process.env.ALLOWED_ORIGINS || `${appUrl},http://127.0.0.1:${port},http://localhost:${port}`).trim();
 
 const devSecretPath = path.join(ROOT_DIR, 'data', '.jwt-secret');
 function loadOrCreateDevJwtSecret() {
@@ -114,17 +121,19 @@ const supabaseRefMatch = supabaseUrl.match(/https?:\/\/([a-z0-9-]+)\.supabase\.c
 export const config = {
   nodeEnv,
   isProduction,
+  isVercel,
   port,
-  host: process.env.HOST || '127.0.0.1',
+  host: (process.env.HOST || '127.0.0.1').trim(),
   appUrl,
-  allowedOrigins: rawOrigins.split(',').map((s) => s.trim()).filter(Boolean),
+  allowedOrigins: rawOrigins.split(',').map((s) => s.trim().replace(/\/$/, '')).filter(Boolean),
   dbPath,
+  uploadsDir,
   publicDir: path.join(ROOT_DIR, 'public'),
   jwtSecret: configuredSecret || loadOrCreateDevJwtSecret(),
-  jwtExpiresSeconds: Number(process.env.JWT_EXPIRES_SECONDS || 24 * 60 * 60),
+  jwtExpiresSeconds: Number((process.env.JWT_EXPIRES_SECONDS || String(24 * 60 * 60)).trim()),
   dataEncryptionKey: dataEncryptionKeyHex || loadOrCreateDevEncryptionKey(),
   dataEncryptionKeyId,
-  trustProxy: process.env.TRUST_PROXY === 'true',
+  trustProxy: (process.env.TRUST_PROXY || '').trim() === 'true' || isVercel,
   adminIpAllowlist: (process.env.ADMIN_IP_ALLOWLIST || '').split(',').map((s) => s.trim()).filter(Boolean),
   razorpayKeyId,
   razorpayKeySecret: razorpayKeySecret || (isProduction ? '' : 'sandbox-razorpay-secret'),
@@ -150,7 +159,7 @@ export const config = {
   githubClientId,
   githubClientSecret,
   isGithubDirectOAuthConfigured: Boolean(githubClientId && githubClientSecret),
-  autoSeed: (!isProduction && process.env.AUTO_SEED !== 'false') || process.env.VERCEL_AUTO_SEED === 'true',
-  disableRateLimit: process.env.DISABLE_RATE_LIMIT === 'true',
+  autoSeed: (!isProduction && (process.env.AUTO_SEED || '').trim() !== 'false') || (process.env.VERCEL_AUTO_SEED || '').trim() === 'true',
+  disableRateLimit: (process.env.DISABLE_RATE_LIMIT || '').trim() === 'true',
   policyVersion: '2026-01',
 };

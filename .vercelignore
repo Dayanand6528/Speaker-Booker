@@ -1,0 +1,19 @@
+# Never upload local secrets, databases, caches, or notes to Vercel
+.env
+.env.*
+!.env.example
+.git/
+.kilo/
+.next/
+.vercel/
+node_modules/
+data/
+SMTP/
+Apis External/
+public/uploads/
+tests/
+docs/
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
