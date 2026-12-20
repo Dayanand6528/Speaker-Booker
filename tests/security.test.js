@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createServer } from '../src/server.js';
 import { closeDb } from '../src/db/database.js';
-import { computeHmacSha256Hex } from '../src/utils/crypto.js';
+import { computeHmacSha256Hex, deterministicUuid } from '../src/utils/crypto.js';
 import { generateTotpCode, resetRateLimits } from '../src/utils/security.js';
 import { config } from '../src/config.js';
 
@@ -48,7 +48,9 @@ before(async () => {
 });
 
 after(async () => {
-  await new Promise((resolve) => server.close(resolve));
+  if (server?.listening) {
+    await new Promise((resolve) => server.close(resolve));
+  }
   closeDb();
   fs.rmSync(tempDir, { recursive: true, force: true });
 });
@@ -416,5 +418,38 @@ describe('5-Round Security Audit & Regression Suite', () => {
     assert.equal(deact.status, 200);
     const afterDeact = await req('/api/auth/me', { token: custBToken });
     assert.equal(afterDeact.status, 401);
+  });
+
+  it('Deterministic seeded UUIDs keep seeded admin/speaker JWTs valid across fresh containers', async () => {
+    const adminMe1 = await req('/api/auth/me', { token: adminToken });
+    assert.equal(adminMe1.status, 200);
+    assert.equal(adminMe1.json.user.id, deterministicUuid('profile:admin@speakerbooker.com'));
+
+    const spMe1 = await req('/api/auth/me', { token: speakerToken });
+    assert.equal(spMe1.status, 200);
+    assert.equal(spMe1.json.user.id, deterministicUuid('profile:ananya@speakerbooker.com'));
+
+    // Simulate a second cold serverless container with its own freshly seeded SQLite DB
+    const db2Dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-cold-'));
+    const db2Path = path.join(db2Dir, 'cold.db');
+    let server2;
+    try {
+      await new Promise((resolve) => server.close(resolve));
+      closeDb();
+      server2 = createServer({ dbPath: db2Path, autoSeed: true, quiet: true });
+      await new Promise((resolve) => server2.listen(0, '127.0.0.1', resolve));
+      const base2 = `http://127.0.0.1:${server2.address().port}`;
+      const me2 = await fetch(`${base2}/api/auth/me`, { headers: { Authorization: `Bearer ${adminToken}` } });
+      assert.equal(me2.status, 200);
+      const stats2 = await fetch(`${base2}/api/dashboard/stats`, { headers: { Authorization: `Bearer ${adminToken}` } });
+      assert.equal(stats2.status, 200);
+      const me2Json = await me2.json();
+      assert.equal(me2Json.user.id, adminMe1.json.user.id);
+      assert.equal(me2Json.user.email, 'admin@speakerbooker.com');
+    } finally {
+      if (server2) await new Promise((resolve) => server2.close(resolve));
+      closeDb();
+      fs.rmSync(db2Dir, { recursive: true, force: true });
+    }
   });
 });

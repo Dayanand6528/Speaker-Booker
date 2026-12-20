@@ -146,14 +146,20 @@ function openLeftNav() {
         userCaret.classList.toggle('open', !isHidden);
       });
       document.getElementById('lnav-logout')?.addEventListener('click', async () => {
-        await api.post('/api/auth/logout', {});
-        currentUser = null;
-        notifDropdownOpen = false;
-        userDropdownOpen = false;
-        renderHeaderAuth();
-        wrapClose();
-        showToast('Signed out', 'info');
-        navigate('/');
+        try {
+          await api.post('/api/auth/logout', {});
+        } catch {
+          // Always clear local session even if server logout returns 401
+        } finally {
+          api.setAuthToken(null);
+          currentUser = null;
+          notifDropdownOpen = false;
+          userDropdownOpen = false;
+          renderHeaderAuth();
+          wrapClose();
+          showToast('Signed out', 'info');
+          navigate('/');
+        }
       });
     },
   });
@@ -177,6 +183,7 @@ async function refreshAuth() {
     const res = await api.get('/api/auth/me');
     currentUser = res.user;
   } catch {
+    api.setAuthToken(null);
     currentUser = null;
   }
   renderHeaderAuth();
@@ -256,13 +263,19 @@ function renderHeaderAuth() {
     });
 
     document.getElementById('user-dropdown-logout')?.addEventListener('click', async () => {
-      await api.post('/api/auth/logout', {});
-      currentUser = null;
-      notifDropdownOpen = false;
-      userDropdownOpen = false;
-      renderHeaderAuth();
-      showToast('Signed out', 'info');
-      navigate('/');
+      try {
+        await api.post('/api/auth/logout', {});
+      } catch {
+        // Always clear local session even if server logout returns 401
+      } finally {
+        api.setAuthToken(null);
+        currentUser = null;
+        notifDropdownOpen = false;
+        userDropdownOpen = false;
+        renderHeaderAuth();
+        showToast('Signed out', 'info');
+        navigate('/');
+      }
     });
   });
 
@@ -420,6 +433,17 @@ async function renderCurrentRoute() {
     });
   } catch (err) {
     console.error('[ui] Route error:', err);
+    if (err?.status === 401) {
+      api.setAuthToken(null);
+      currentUser = null;
+      renderHeaderAuth();
+      if (!pathname.startsWith('/auth/')) {
+        showToast('Session expired — please sign in again', 'info');
+        const next = encodeURIComponent(window.location.pathname + window.location.search);
+        await navigate(`/auth/login?next=${next}`, { replace: true });
+        return;
+      }
+    }
     appEl.innerHTML = `
       <div class="container">
         <div class="card empty-state">

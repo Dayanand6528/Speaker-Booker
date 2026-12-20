@@ -5,6 +5,12 @@ export function uuid() {
   return crypto.randomUUID();
 }
 
+export function deterministicUuid(key) {
+  const hex = crypto.createHash('sha256').update(`sb-seed:${String(key)}`).digest('hex');
+  const variant = ((parseInt(hex[16], 16) & 0x3) | 0x8).toString(16);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
 export function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString('hex');
   const hash = crypto.scryptSync(password, salt, 64).toString('hex');

@@ -844,11 +844,12 @@ export async function renderMyBookings(container, { user, query, navigate, refre
               ev.preventDefault();
               const fd = new FormData(ev.currentTarget);
               try {
-                await api.post('/api/auth/change-password', {
+                const res = await api.post('/api/auth/change-password', {
                   currentPassword: fd.get('currentPassword'),
                   newPassword: fd.get('newPassword'),
                   ...(user.mfaEnabled ? { mfaCode: fd.get('mfaCode') } : {}),
                 });
+                api.setAuthToken(res?.token || null);
                 close();
                 showToast('Password updated and previous sessions revoked!', 'success');
               } catch (err) {
@@ -875,6 +876,7 @@ export async function renderMyBookings(container, { user, query, navigate, refre
               const fd = new FormData(ev.currentTarget);
               try {
                 await api.post('/api/auth/sessions/revoke-all', { password: fd.get('password') });
+                api.setAuthToken(null);
                 close();
                 await refreshAuth();
                 showToast('All active sessions revoked', 'info');
@@ -944,6 +946,7 @@ export async function renderMyBookings(container, { user, query, navigate, refre
       document.getElementById('prof-deactivate')?.addEventListener('click', async () => {
         if (!confirm('Deactivate your account? You will be signed out immediately.')) return;
         await api.post('/api/auth/deactivate', {});
+        api.setAuthToken(null);
         await refreshAuth();
         showToast('Account deactivated', 'info');
         navigate('/');

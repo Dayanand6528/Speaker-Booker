@@ -1,6 +1,15 @@
+// In-memory session token backup (never stored in localStorage/sessionStorage).
+// Complements the HttpOnly sb_auth_token cookie for immediate post-login SPA calls.
+let authToken = null;
+
+export function setAuthToken(token) {
+  authToken = typeof token === 'string' && token.length > 0 ? token : null;
+}
+
 export async function apiRequest(url, options = {}) {
   const headers = {
     ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+    ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
     ...(options.headers || {}),
   };
 
@@ -46,6 +55,7 @@ export async function apiRequest(url, options = {}) {
 }
 
 export const api = {
+  setAuthToken,
   get: (url) => apiRequest(url, { method: 'GET' }),
   post: (url, body) => apiRequest(url, { method: 'POST', body }),
   put: (url, body) => apiRequest(url, { method: 'PUT', body }),

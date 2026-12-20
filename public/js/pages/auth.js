@@ -371,6 +371,7 @@ async function renderAuthPage(container, ctx, initialTab = 'login') {
         btn.textContent = 'Verify & Sign In';
         return;
       }
+      if (res.token) api.setAuthToken(res.token);
       await onAuthChange(res.user);
       showToast(`Signed in as ${res.user.fullName}`, 'success');
       navigate(nextPath || (res.user.role === 'SUPER_ADMIN' ? '/dashboard' : '/my-bookings'));
@@ -689,6 +690,7 @@ async function renderAuthPage(container, ctx, initialTab = 'login') {
           showToast('Speaker application is under review by Admin!', 'success');
           return;
         }
+        if (res.token) api.setAuthToken(res.token);
         await onAuthChange(res.user);
         showToast('Signed up successfully!', 'success');
         navigate(nextPath || '/my-bookings');

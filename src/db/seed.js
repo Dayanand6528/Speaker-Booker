@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { getDb, runInTransaction, nowIso } from './database.js';
-import { hashPassword, uuid } from '../utils/crypto.js';
+import { deterministicUuid, hashPassword } from '../utils/crypto.js';
 import {
   ROLES,
   SPEAKER_CATEGORIES,
@@ -44,7 +44,7 @@ export function seedDatabase({ force = false } = {}) {
     `);
     SPEAKER_CATEGORIES.forEach((cat, idx) => {
       const existingCat = db.prepare('SELECT id FROM speaker_categories WHERE code = ?').get(cat.code);
-      const id = existingCat ? existingCat.id : uuid();
+      const id = existingCat ? existingCat.id : deterministicUuid(`cat:${cat.code}`);
       upsertCategory.run(id, cat.code, cat.name, cat.slug, cat.description, cat.icon, idx + 1);
       categoryIdByCode[cat.code] = id;
     });
@@ -53,10 +53,10 @@ export function seedDatabase({ force = false } = {}) {
       return { seeded: false };
     }
 
-    // 2. Seed core accounts
-    const adminId = uuid();
-    const customerId = uuid();
-    const speakerUserId = uuid();
+    // 2. Seed core accounts (deterministic UUIDs so JWT sub stays valid across serverless cold starts)
+    const adminId = deterministicUuid('profile:admin@speakerbooker.com');
+    const customerId = deterministicUuid('profile:customer@techcorp.com');
+    const speakerUserId = deterministicUuid('profile:ananya@speakerbooker.com');
 
     const insertProfile = db.prepare(`
       INSERT OR IGNORE INTO profiles (
@@ -118,9 +118,9 @@ export function seedDatabase({ force = false } = {}) {
       INSERT OR IGNORE INTO user_roles (id, profile_id, role, is_active, assigned_by_id, assigned_at)
       VALUES (?, ?, ?, 1, ?, ?)
     `);
-    insertRole.run(uuid(), resolvedAdminId, ROLES.SUPER_ADMIN, resolvedAdminId, now);
-    insertRole.run(uuid(), resolvedCustomerId, ROLES.CUSTOMER, resolvedAdminId, now);
-    insertRole.run(uuid(), resolvedSpeakerUserId, ROLES.SPEAKER, resolvedAdminId, now);
+    insertRole.run(deterministicUuid('role:admin@speakerbooker.com:SUPER_ADMIN'), resolvedAdminId, ROLES.SUPER_ADMIN, resolvedAdminId, now);
+    insertRole.run(deterministicUuid('role:customer@techcorp.com:CUSTOMER'), resolvedCustomerId, ROLES.CUSTOMER, resolvedAdminId, now);
+    insertRole.run(deterministicUuid('role:ananya@speakerbooker.com:SPEAKER'), resolvedSpeakerUserId, ROLES.SPEAKER, resolvedAdminId, now);
 
     // 3. Seed 6 curated, verified speakers
     const speakerSeed = [
@@ -509,7 +509,7 @@ export function seedDatabase({ force = false } = {}) {
     const allSpeakers = [...speakerSeed, ...newSpeakerSeed];
 
     allSpeakers.forEach((s, index) => {
-      const id = uuid();
+      const id = deterministicUuid(`speaker:${s.slug}`);
       speakerIds.push({ id, ...s });
       insertSpeaker.run(
         id,
@@ -542,22 +542,22 @@ export function seedDatabase({ force = false } = {}) {
 
       s.categories.forEach((code, cIdx) => {
         if (categoryIdByCode[code]) {
-          insertSpeakerCat.run(uuid(), id, categoryIdByCode[code], cIdx === 0 ? 1 : 0);
+          insertSpeakerCat.run(deterministicUuid(`sp-cat:${s.slug}:${code}`), id, categoryIdByCode[code], cIdx === 0 ? 1 : 0);
         }
       });
       s.expertise.forEach((e, eIdx) => {
-        insertExpertise.run(uuid(), id, e.topic, e.years, e.proficiency, eIdx + 1);
+        insertExpertise.run(deterministicUuid(`sp-exp:${s.slug}:${eIdx}:${e.topic}`), id, e.topic, e.years, e.proficiency, eIdx + 1);
       });
-      s.achievements.forEach((a) => {
-        insertAchievement.run(uuid(), id, a.title, a.issuer, a.date);
+      s.achievements.forEach((a, aIdx) => {
+        insertAchievement.run(deterministicUuid(`sp-ach:${s.slug}:${aIdx}:${a.title}`), id, a.title, a.issuer, a.date);
       });
       s.media.forEach((m, mIdx) => {
-        insertMedia.run(uuid(), id, m.kind, m.url, m.title, m.durationSec, mIdx + 1);
+        insertMedia.run(deterministicUuid(`sp-med:${s.slug}:${mIdx}:${m.title}`), id, m.kind, m.url, m.title, m.durationSec, mIdx + 1);
       });
       // Seed 3 upcoming open slots per speaker
       [14 + index, 21 + index, 32 + index].forEach((days, slotIdx) => {
         insertAvailability.run(
-          uuid(),
+          deterministicUuid(`sp-avail:${s.slug}:${slotIdx}`),
           id,
           futureDate(days),
           slotIdx % 2 === 0 ? '09:30' : '14:00',
@@ -613,9 +613,9 @@ export function seedDatabase({ force = false } = {}) {
     `);
 
     // Booking 1: Confirmed + Paid + Invoiced (Ananya Rao)
-    const b1Id = uuid();
-    const b1PrId = uuid();
-    const b1InvId = uuid();
+    const b1Id = deterministicUuid('booking:SB-2026-A101');
+    const b1PrId = deterministicUuid('payreq:INV-2026-A101');
+    const b1InvId = deterministicUuid('invoice:INV-2026-A101');
     insertBooking.run(
       b1Id, 'SB-2026-A101', resolvedCustomerId, BOOKING_STATUS.BOOKING_CONFIRMED, BOOKING_STATUS.PAYMENT_VERIFIED, pastIso(180),
       'TechCorp AI Summit 2026', 'conference', futureDate(28), 'Bengaluru', 'ITC Gardenia Ballroom',
@@ -627,9 +627,9 @@ export function seedDatabase({ force = false } = {}) {
       b1PrId, pastIso(180), resolvedAdminId, b1InvId,
       'Sarah Johnson', 'customer@techcorp.com', '+91 98200 20002', pastIso(1440), pastIso(180)
     );
-    insertAllocation.run(uuid(), b1Id, speakerIds[0].id, resolvedSpeakerUserId, ALLOCATION_STATUS.CONFIRMED, pastIso(300), pastIso(260), 'Excited to deliver the opening keynote.', 220000, '60-min keynote + 15-min Q&A');
+    insertAllocation.run(deterministicUuid('alloc:SB-2026-A101'), b1Id, speakerIds[0].id, resolvedSpeakerUserId, ALLOCATION_STATUS.CONFIRMED, pastIso(300), pastIso(260), 'Excited to deliver the opening keynote.', 220000, '60-min keynote + 15-min Q&A');
     insertPaymentReq.run(b1PrId, b1Id, 259600, 'order_SB_DEMO_A101', PAYMENT_STATUS.CAPTURED, 'INV-2026-A101', 'TechCorp AI Summit keynote fee + 18% GST', new Date(Date.now() + 86400000 * 5).toISOString(), pastIso(200), pastIso(250), pastIso(200));
-    insertPaymentTxn.run(uuid(), b1PrId, 'pay_SB_DEMO_A101', 'order_SB_DEMO_A101', 'payment.captured', 259600, TRANSACTION_STATUS.SUCCESS, JSON.stringify({ demo: true }), 'idem_demo_a101', 1, pastIso(200), pastIso(200));
+    insertPaymentTxn.run(deterministicUuid('paytxn:pay_SB_DEMO_A101'), b1PrId, 'pay_SB_DEMO_A101', 'order_SB_DEMO_A101', 'payment.captured', 259600, TRANSACTION_STATUS.SUCCESS, JSON.stringify({ demo: true }), 'idem_demo_a101', 1, pastIso(200), pastIso(200));
     insertInvoice.run(b1InvId, b1Id, 'INV-2026-A101', INVOICE_STATUS.PAID, pastIso(180), 220000, 39600, 0, 259600, JSON.stringify({ eventName: 'TechCorp AI Summit 2026', speakerName: 'Dr. Ananya Rao' }));
     [
       [null, BOOKING_STATUS.SUBMITTED, ROLES.CUSTOMER, resolvedCustomerId, 'Customer submitted booking request', pastIso(1440)],
@@ -638,11 +638,11 @@ export function seedDatabase({ force = false } = {}) {
       [BOOKING_STATUS.SPEAKER_IDENTIFIED, BOOKING_STATUS.PAYMENT_REQUESTED, ROLES.SUPER_ADMIN, resolvedAdminId, 'Payment link issued to TechCorp', pastIso(250)],
       [BOOKING_STATUS.PAYMENT_REQUESTED, BOOKING_STATUS.PAYMENT_VERIFIED, ROLES.SUPER_ADMIN, resolvedAdminId, 'Razorpay payment verified server-side', pastIso(200)],
       [BOOKING_STATUS.PAYMENT_VERIFIED, BOOKING_STATUS.BOOKING_CONFIRMED, ROLES.SUPER_ADMIN, resolvedAdminId, 'Booking confirmed and invoice issued', pastIso(180)],
-    ].forEach(([f, t, role, actor, reason, ts]) => insertHistory.run(uuid(), b1Id, f, t, role, actor, reason, ts));
+    ].forEach(([f, t, role, actor, reason, ts], hIdx) => insertHistory.run(deterministicUuid(`hist:SB-2026-A101:${hIdx}`), b1Id, f, t, role, actor, reason, ts));
 
     // Booking 2: PAYMENT_REQUESTED — ready for the customer to test checkout right away!
-    const b2Id = uuid();
-    const b2PrId = uuid();
+    const b2Id = deterministicUuid('booking:SB-2026-B204');
+    const b2PrId = deterministicUuid('payreq:INV-2026-B204');
     insertBooking.run(
       b2Id, 'SB-2026-B204', resolvedCustomerId, BOOKING_STATUS.PAYMENT_REQUESTED, BOOKING_STATUS.SPEAKER_IDENTIFIED, pastIso(90),
       'Leadership Offsite Q1 2027', 'corporate', futureDate(42), 'Mumbai', 'Taj Lands End',
@@ -654,14 +654,14 @@ export function seedDatabase({ force = false } = {}) {
       b2PrId, null, null, null,
       'Sarah Johnson', 'customer@techcorp.com', '+91 98200 20002', pastIso(600), pastIso(90)
     );
-    insertAllocation.run(uuid(), b2Id, speakerIds[1].id, null, ALLOCATION_STATUS.CONFIRMED, pastIso(140), pastIso(110), 'Confirmed via bureau coordinator.', 250000, '90-min interactive leadership workshop');
+    insertAllocation.run(deterministicUuid('alloc:SB-2026-B204'), b2Id, speakerIds[1].id, null, ALLOCATION_STATUS.CONFIRMED, pastIso(140), pastIso(110), 'Confirmed via bureau coordinator.', 250000, '90-min interactive leadership workshop');
     insertPaymentReq.run(b2PrId, b2Id, 280000, 'order_SB_DEMO_B204', PAYMENT_STATUS.CREATED, 'INV-2026-B204', 'Leadership Offsite workshop fee (₹15,000 loyalty discount applied)', new Date(Date.now() + 86400000 * 3).toISOString(), null, pastIso(90), pastIso(90));
-    insertHistory.run(uuid(), b2Id, null, BOOKING_STATUS.SUBMITTED, ROLES.CUSTOMER, resolvedCustomerId, 'Customer submitted booking request', pastIso(600));
-    insertHistory.run(uuid(), b2Id, BOOKING_STATUS.SUBMITTED, BOOKING_STATUS.SPEAKER_IDENTIFIED, ROLES.SUPER_ADMIN, resolvedAdminId, 'Rohan Kapoor allocated for offsite workshop', pastIso(140));
-    insertHistory.run(uuid(), b2Id, BOOKING_STATUS.SPEAKER_IDENTIFIED, BOOKING_STATUS.PAYMENT_REQUESTED, ROLES.SUPER_ADMIN, resolvedAdminId, 'Payment request INV-2026-B204 issued', pastIso(90));
+    insertHistory.run(deterministicUuid('hist:SB-2026-B204:0'), b2Id, null, BOOKING_STATUS.SUBMITTED, ROLES.CUSTOMER, resolvedCustomerId, 'Customer submitted booking request', pastIso(600));
+    insertHistory.run(deterministicUuid('hist:SB-2026-B204:1'), b2Id, BOOKING_STATUS.SUBMITTED, BOOKING_STATUS.SPEAKER_IDENTIFIED, ROLES.SUPER_ADMIN, resolvedAdminId, 'Rohan Kapoor allocated for offsite workshop', pastIso(140));
+    insertHistory.run(deterministicUuid('hist:SB-2026-B204:2'), b2Id, BOOKING_STATUS.SPEAKER_IDENTIFIED, BOOKING_STATUS.PAYMENT_REQUESTED, ROLES.SUPER_ADMIN, resolvedAdminId, 'Payment request INV-2026-B204 issued', pastIso(90));
 
     // Booking 3: SUBMITTED — waiting for Admin review!
-    const b3Id = uuid();
+    const b3Id = deterministicUuid('booking:SB-2026-C309');
     insertBooking.run(
       b3Id, 'SB-2026-C309', resolvedCustomerId, BOOKING_STATUS.SUBMITTED, null, pastIso(35),
       'Wellness & Resilience Day', 'seminar', futureDate(55), 'Hyderabad', 'TechCorp Innovation Campus',
@@ -673,10 +673,10 @@ export function seedDatabase({ force = false } = {}) {
       null, null, null, null,
       'Sarah Johnson', 'customer@techcorp.com', '+91 98200 20002', pastIso(35), pastIso(35)
     );
-    insertHistory.run(uuid(), b3Id, null, BOOKING_STATUS.SUBMITTED, ROLES.CUSTOMER, resolvedCustomerId, 'Customer submitted booking request', pastIso(35));
+    insertHistory.run(deterministicUuid('hist:SB-2026-C309:0'), b3Id, null, BOOKING_STATUS.SUBMITTED, ROLES.CUSTOMER, resolvedCustomerId, 'Customer submitted booking request', pastIso(35));
 
     // Booking 4: UNDER_REVIEW — TEDx event
-    const b4Id = uuid();
+    const b4Id = deterministicUuid('booking:SB-2026-D412');
     insertBooking.run(
       b4Id, 'SB-2026-D412', resolvedCustomerId, BOOKING_STATUS.UNDER_REVIEW, BOOKING_STATUS.SUBMITTED, pastIso(150),
       'TEDx Indiranagar Annual Edition', 'tedx', futureDate(70), 'Bengaluru', 'Chowdiah Memorial Hall',
@@ -688,52 +688,52 @@ export function seedDatabase({ force = false } = {}) {
       null, null, null, null,
       'Sarah Johnson', 'customer@techcorp.com', '+91 98200 20002', pastIso(480), pastIso(150)
     );
-    insertHistory.run(uuid(), b4Id, null, BOOKING_STATUS.SUBMITTED, ROLES.CUSTOMER, resolvedCustomerId, 'Customer submitted booking request', pastIso(480));
-    insertHistory.run(uuid(), b4Id, BOOKING_STATUS.SUBMITTED, BOOKING_STATUS.UNDER_REVIEW, ROLES.SUPER_ADMIN, resolvedAdminId, 'Moved to curation review', pastIso(150));
+    insertHistory.run(deterministicUuid('hist:SB-2026-D412:0'), b4Id, null, BOOKING_STATUS.SUBMITTED, ROLES.CUSTOMER, resolvedCustomerId, 'Customer submitted booking request', pastIso(480));
+    insertHistory.run(deterministicUuid('hist:SB-2026-D412:1'), b4Id, BOOKING_STATUS.SUBMITTED, BOOKING_STATUS.UNDER_REVIEW, ROLES.SUPER_ADMIN, resolvedAdminId, 'Moved to curation review', pastIso(150));
 
     // 5. Testimonials
     const insertTestimonial = db.prepare(`
       INSERT INTO testimonials (id, speaker_id, booking_request_id, customer_name, customer_role, rating, body, is_published, approved_by_id, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
     `);
-    insertTestimonial.run(uuid(), speakerIds[0].id, b1Id, 'Sarah Johnson', 'VP of Events, TechCorp India', 5, 'Dr. Ananya Rao delivered the highest-rated keynote in our summit’s history. The bureau handled every detail seamlessly.', resolvedAdminId, pastIso(100));
-    insertTestimonial.run(uuid(), speakerIds[1].id, null, 'Devika Krishnan', 'COO, Meridian Ventures', 5, 'Rohan cut straight through fluff and gave our leadership team frameworks we still use in weekly exec reviews.', resolvedAdminId, pastIso(2000));
-    insertTestimonial.run(uuid(), speakerIds[2].id, null, 'Arjun Malhotra', 'Head of People, FinStack', 5, 'Dr. Meera Nair balanced clinical rigor with warmth. Months later, our teams still practice her focus sprint habits.', resolvedAdminId, pastIso(4000));
+    insertTestimonial.run(deterministicUuid('testimonial:1'), speakerIds[0].id, b1Id, 'Sarah Johnson', 'VP of Events, TechCorp India', 5, 'Dr. Ananya Rao delivered the highest-rated keynote in our summit’s history. The bureau handled every detail seamlessly.', resolvedAdminId, pastIso(100));
+    insertTestimonial.run(deterministicUuid('testimonial:2'), speakerIds[1].id, null, 'Devika Krishnan', 'COO, Meridian Ventures', 5, 'Rohan cut straight through fluff and gave our leadership team frameworks we still use in weekly exec reviews.', resolvedAdminId, pastIso(2000));
+    insertTestimonial.run(deterministicUuid('testimonial:3'), speakerIds[2].id, null, 'Arjun Malhotra', 'Head of People, FinStack', 5, 'Dr. Meera Nair balanced clinical rigor with warmth. Months later, our teams still practice her focus sprint habits.', resolvedAdminId, pastIso(4000));
 
     // 6. Notifications
     const insertNotification = db.prepare(`
       INSERT INTO notifications (id, profile_id, booking_request_id, type, channel, title, body, sent_at, created_at)
       VALUES (?, ?, ?, ?, 'IN_APP', ?, ?, ?, ?)
     `);
-    insertNotification.run(uuid(), resolvedCustomerId, b2Id, NOTIFICATION_TYPE.PAYMENT_REQUESTED, 'Payment requested for SB-2026-B204', 'Rohan Kapoor is confirmed for Leadership Offsite Q1 2027. Complete payment of ₹2,80,000 to lock the booking.', pastIso(90), pastIso(90));
-    insertNotification.run(uuid(), resolvedCustomerId, b1Id, NOTIFICATION_TYPE.BOOKING_CONFIRMED, 'Booking confirmed: SB-2026-A101', 'Your keynote with Dr. Ananya Rao is officially confirmed. Invoice INV-2026-A101 is ready.', pastIso(180), pastIso(180));
-    insertNotification.run(uuid(), resolvedAdminId, b3Id, NOTIFICATION_TYPE.BOOKING_SUBMITTED, 'New booking request SB-2026-C309', 'Sarah Johnson submitted Wellness & Resilience Day for review.', pastIso(35), pastIso(35));
-    insertNotification.run(uuid(), resolvedSpeakerUserId, b1Id, NOTIFICATION_TYPE.BOOKING_CONFIRMED, 'Confirmed keynote: TechCorp AI Summit 2026', 'Your booking SB-2026-A101 in Bengaluru is confirmed.', pastIso(180), pastIso(180));
+    insertNotification.run(deterministicUuid('notif:1'), resolvedCustomerId, b2Id, NOTIFICATION_TYPE.PAYMENT_REQUESTED, 'Payment requested for SB-2026-B204', 'Rohan Kapoor is confirmed for Leadership Offsite Q1 2027. Complete payment of ₹2,80,000 to lock the booking.', pastIso(90), pastIso(90));
+    insertNotification.run(deterministicUuid('notif:2'), resolvedCustomerId, b1Id, NOTIFICATION_TYPE.BOOKING_CONFIRMED, 'Booking confirmed: SB-2026-A101', 'Your keynote with Dr. Ananya Rao is officially confirmed. Invoice INV-2026-A101 is ready.', pastIso(180), pastIso(180));
+    insertNotification.run(deterministicUuid('notif:3'), resolvedAdminId, b3Id, NOTIFICATION_TYPE.BOOKING_SUBMITTED, 'New booking request SB-2026-C309', 'Sarah Johnson submitted Wellness & Resilience Day for review.', pastIso(35), pastIso(35));
+    insertNotification.run(deterministicUuid('notif:4'), resolvedSpeakerUserId, b1Id, NOTIFICATION_TYPE.BOOKING_CONFIRMED, 'Confirmed keynote: TechCorp AI Summit 2026', 'Your booking SB-2026-A101 in Bengaluru is confirmed.', pastIso(180), pastIso(180));
 
     // 7. Support ticket
     db.prepare(`
       INSERT INTO support_tickets (id, profile_id, booking_request_id, subject, description, status, priority, created_at)
       VALUES (?, ?, ?, ?, ?, 'OPEN', 'NORMAL', ?)
-    `).run(uuid(), resolvedCustomerId, b2Id, 'AV rider requirements for Mumbai workshop', 'Could you confirm whether Rohan Kapoor prefers wireless lapel mic or handheld?', pastIso(60));
+    `).run(deterministicUuid('ticket:1'), resolvedCustomerId, b2Id, 'AV rider requirements for Mumbai workshop', 'Could you confirm whether Rohan Kapoor prefers wireless lapel mic or handheld?', pastIso(60));
 
     // 8. Admin activity logs
     const insertLog = db.prepare(`
       INSERT INTO admin_activity_logs (id, actor_id, actor_role, action, resource, resource_id, after_json, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `);
-    insertLog.run(uuid(), resolvedAdminId, ROLES.SUPER_ADMIN, 'BOOKING_CONFIRMED', 'booking_request', b1Id, JSON.stringify({ reference: 'SB-2026-A101', invoice: 'INV-2026-A101' }), pastIso(180));
-    insertLog.run(uuid(), resolvedAdminId, ROLES.SUPER_ADMIN, 'PAYMENT_REQUEST_ISSUED', 'payment_request', b2PrId, JSON.stringify({ reference: 'SB-2026-B204', amount: 280000 }), pastIso(90));
-    insertLog.run(uuid(), resolvedAdminId, ROLES.SUPER_ADMIN, 'SPEAKER_VERIFIED', 'speaker', speakerIds[0].id, JSON.stringify({ speaker: 'Dr. Ananya Rao' }), pastIso(1200));
+    insertLog.run(deterministicUuid('log:1'), resolvedAdminId, ROLES.SUPER_ADMIN, 'BOOKING_CONFIRMED', 'booking_request', b1Id, JSON.stringify({ reference: 'SB-2026-A101', invoice: 'INV-2026-A101' }), pastIso(180));
+    insertLog.run(deterministicUuid('log:2'), resolvedAdminId, ROLES.SUPER_ADMIN, 'PAYMENT_REQUEST_ISSUED', 'payment_request', b2PrId, JSON.stringify({ reference: 'SB-2026-B204', amount: 280000 }), pastIso(90));
+    insertLog.run(deterministicUuid('log:3'), resolvedAdminId, ROLES.SUPER_ADMIN, 'SPEAKER_VERIFIED', 'speaker', speakerIds[0].id, JSON.stringify({ speaker: 'Dr. Ananya Rao' }), pastIso(1200));
 
     // 9. Platform settings
     const insertSetting = db.prepare(`
       INSERT OR IGNORE INTO platform_settings (id, key, value_json, description, updated_by_id, updated_at)
       VALUES (?, ?, ?, ?, ?, ?)
     `);
-    insertSetting.run(uuid(), 'platform_name', JSON.stringify('Speaker Booker'), 'Public brand name', resolvedAdminId, now);
-    insertSetting.run(uuid(), 'default_gst_percent', JSON.stringify(18), 'Default GST tax rate (%) applied to payment requests', resolvedAdminId, now);
-    insertSetting.run(uuid(), 'booking_review_sla_hours', JSON.stringify(48), 'Expected SLA hours for Admin curation review', resolvedAdminId, now);
-    insertSetting.run(uuid(), 'support_email', JSON.stringify('curator@speakerbooker.com'), 'Bureau curator contact email', resolvedAdminId, now);
+    insertSetting.run(deterministicUuid('setting:platform_name'), 'platform_name', JSON.stringify('Speaker Booker'), 'Public brand name', resolvedAdminId, now);
+    insertSetting.run(deterministicUuid('setting:default_gst_percent'), 'default_gst_percent', JSON.stringify(18), 'Default GST tax rate (%) applied to payment requests', resolvedAdminId, now);
+    insertSetting.run(deterministicUuid('setting:booking_review_sla_hours'), 'booking_review_sla_hours', JSON.stringify(48), 'Expected SLA hours for Admin curation review', resolvedAdminId, now);
+    insertSetting.run(deterministicUuid('setting:support_email'), 'support_email', JSON.stringify('curator@speakerbooker.com'), 'Bureau curator contact email', resolvedAdminId, now);
 
     // 10. Seed default FAQs & platform highlight content
     const insertContent = db.prepare(`
@@ -747,7 +747,7 @@ export function seedDatabase({ force = false } = {}) {
       ['faq-privacy', 'faq', 'Will I receive a speaker’s personal phone number or internal pricing?', 'Never. Speaker contact details and internal negotiation notes remain private by default and are strictly excluded from all public APIs.'],
       ['faq-refund', 'faq', 'Can I request a cancellation or refund after payment?', 'Yes. You can submit a cancellation or refund request from My Bookings. For cancellations made after payment, a 10% cancellation and processing fee is deducted and the remaining 90% is eligible for refund after Admin review, per our Cancellation and Refund Policy.'],
     ].forEach(([slug, section, title, body], idx) => {
-      insertContent.run(uuid(), slug, section, title, body, idx + 1, resolvedAdminId, now);
+      insertContent.run(deterministicUuid(`content:${slug}`), slug, section, title, body, idx + 1, resolvedAdminId, now);
     });
 
     // Mark seeded TEDx speakers
