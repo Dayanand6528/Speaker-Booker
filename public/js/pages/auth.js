@@ -30,7 +30,7 @@ function wirePasswordToggle(btnId, inputId) {
 
 function oauthButtonsHtml() {
   return `
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.65rem;margin-top:0.85rem">
+    <div class="oauth-grid">
       <button type="button" class="oauth-btn" data-oauth="google">
         ${icons.google}
         <span>Google</span>

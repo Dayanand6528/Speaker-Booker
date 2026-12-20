@@ -30,14 +30,41 @@ let currentUser = null;
 let notifDropdownOpen = false;
 let userDropdownOpen = false;
 
-// Theme setup (safe even if localStorage is disabled)
+// Strictly two themes only: 'dark' and 'light' (Lemon tone)
+const themeColorMeta = document.getElementById('theme-color-meta');
+const footerThemeToggle = document.getElementById('footer-theme-toggle');
+const footerThemeLabel = document.getElementById('footer-theme-label');
+const footerTopBtn = document.getElementById('footer-top-btn');
+
 function safeReadTheme() {
-  try { return localStorage.getItem('sb_theme'); } catch { return null; }
+  try {
+    const saved = localStorage.getItem('sb_theme');
+    return saved === 'dark' || saved === 'light' ? saved : null;
+  } catch {
+    return null;
+  }
 }
-function applyTheme(theme) {
+function applyTheme(rawTheme) {
+  const theme = rawTheme === 'dark' ? 'dark' : 'light';
   document.documentElement.setAttribute('data-theme', theme);
   try { localStorage.setItem('sb_theme', theme); } catch { /* ignore */ }
   themeToggleBtn.innerHTML = theme === 'dark' ? icons.sun : icons.moon;
+  const nextLabel = theme === 'dark' ? 'Switch to Lemon Light theme' : 'Switch to Dark theme';
+  themeToggleBtn.setAttribute('title', nextLabel);
+  themeToggleBtn.setAttribute('aria-label', nextLabel);
+  if (footerThemeLabel) {
+    footerThemeLabel.textContent = theme === 'dark' ? 'Dark' : 'Lemon Light';
+  }
+  if (footerThemeToggle) {
+    footerThemeToggle.setAttribute('aria-label', nextLabel);
+  }
+  if (themeColorMeta) {
+    themeColorMeta.setAttribute('content', theme === 'dark' ? '#0d0d10' : '#fcfbe8');
+  }
+  const appleBar = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
+  if (appleBar) {
+    appleBar.setAttribute('content', theme === 'dark' ? 'black-translucent' : 'default');
+  }
 }
 function toggleTheme() {
   const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
@@ -45,6 +72,10 @@ function toggleTheme() {
 }
 applyTheme(safeReadTheme() || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
 themeToggleBtn.addEventListener('click', toggleTheme);
+footerThemeToggle?.addEventListener('click', toggleTheme);
+footerTopBtn?.addEventListener('click', () => {
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+});
 
 // Shortlist badge + compare dock reactive sync
 function syncShortlistBadge() {

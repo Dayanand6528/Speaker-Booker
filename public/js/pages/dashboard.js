@@ -259,7 +259,7 @@ export async function renderDashboard(container, { user, navigate, query }) {
           </div>
         </div>
 
-        <div class="grid-2 mt-2" style="align-items:start;grid-template-columns:1.6fr 1fr">
+        <div class="split-layout-wide mt-2">
           <div class="card">
             <h3 style="margin:0 0 0.85rem">Recent Booking Activity</h3>
             <div class="table-wrap">

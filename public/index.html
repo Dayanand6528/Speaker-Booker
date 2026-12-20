@@ -3,10 +3,13 @@
 
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" id="theme-color-meta" content="#fcfbe8" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <title>Speaker Booker — Curated Speaker Booking Platform</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-  <link rel="stylesheet" href="/styles.css?v=5.6" />
+  <link rel="stylesheet" href="/styles.css?v=5.9" />
 </head>
 
 <body>
@@ -14,7 +17,7 @@
   <div id="sb-intro-overlay" class="sb-intro-overlay" aria-hidden="true" style="position:fixed;inset:0;z-index:99999;background:#090b14">
     <canvas id="sb-intro-canvas"></canvas>
   </div>
-  <script src="/js/intro.js?v=5.5"></script>
+  <script src="/js/intro.js?v=5.9"></script>
 
   <header class="site-header">
     <div class="container header-inner">
@@ -70,26 +73,86 @@
     <div class="container page-loading">Loading Speaker Booker…</div>
   </main>
 
-  <footer class="site-footer">
-    <div class="container footer-inner">
-      <div>
-        <div class="brand brand-sm">
-          <span class="brand-text">Speaker<span>Booker</span></span>
+  <footer class="site-footer" role="contentinfo">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-brand-col">
+          <a href="/" class="brand brand-sm" data-link>
+            <span class="brand-mark brand-mark-sm" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <rect x="9" y="2" width="6" height="12" rx="3" />
+                <path d="M5 10a7 7 0 0 0 14 0" />
+                <path d="M12 17v4M8 21h8" />
+              </svg>
+            </span>
+            <span class="brand-text">Speaker<span>Booker</span></span>
+          </a>
+          <p class="footer-note">
+            Curated keynote bureau powered by EvolveX It Solutions. Every engagement is personally reviewed, allocated,
+            and confirmed by our Admin — never auto-booked.
+          </p>
+          <div class="footer-pills">
+            <span class="footer-pill"><span class="live-status-dot" aria-hidden="true"></span>Admin-Approved Bureau</span>
+            <span class="footer-pill">India &bull; INR (₹)</span>
+          </div>
+          <div class="footer-cta-row">
+            <a href="/request" class="btn btn-primary btn-sm" data-link>Request a Speaker</a>
+            <a href="/speakers" class="btn btn-secondary btn-sm" data-link>Browse Speakers</a>
+          </div>
         </div>
-        <p class="footer-note">
-          Curated keynote bureau powered by EvolveX It Solutions. Every engagement is personally reviewed, allocated,
-          and confirmed by our Admin.
-        </p>
+
+        <div class="footer-col">
+          <h4 class="footer-heading">Explore</h4>
+          <ul class="footer-list">
+            <li><a href="/" data-link>Home</a></li>
+            <li><a href="/speakers" data-link>Verified Speakers</a></li>
+            <li><a href="/speakers?tedx=true" data-link>TEDx Experience</a></li>
+            <li><a href="/request" data-link>Find the Right Speaker</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h4 class="footer-heading">Portal</h4>
+          <ul class="footer-list">
+            <li><a href="/auth/login" data-link>Sign In / Sign Up</a></li>
+            <li><a href="/my-bookings" data-link>My Bookings</a></li>
+            <li><button type="button" class="footer-list-btn" id="footer-cmd-btn">Quick Search <kbd>Ctrl K</kbd></button></li>
+            <li><button type="button" class="footer-list-btn" id="footer-theme-toggle" aria-label="Toggle theme">Theme: <span id="footer-theme-label">Lemon</span></button></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h4 class="footer-heading">Legal</h4>
+          <ul class="footer-list">
+            <li><a href="/legal/privacy" data-link>Privacy Policy</a></li>
+            <li><a href="/legal/terms" data-link>Terms &amp; Conditions</a></li>
+            <li><a href="/legal/refunds" data-link>Cancellation &amp; Refunds</a></li>
+            <li><a href="/legal/speaker-agreement" data-link>Speaker Agreement</a></li>
+            <li><a href="/legal/data-deletion" data-link>Data Deletion Policy</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h4 class="footer-heading">Support</h4>
+          <ul class="footer-list">
+            <li><a href="/legal/contact" data-link>Contact &amp; Grievance</a></li>
+            <li><a href="/legal/code-of-conduct" data-link>Code of Conduct</a></li>
+            <li><a href="/legal/cookies" data-link>Cookie Policy</a></li>
+            <li><a href="/legal/guidelines" data-link>Community Guidelines</a></li>
+            <li><a href="/legal/disclaimer" data-link>TEDx Disclaimer</a></li>
+          </ul>
+        </div>
       </div>
-      <div class="footer-links">
-        <a href="/speakers" data-link>Speakers</a>
-        <a href="/request" data-link>Request Booking</a>
-        <a href="/legal/privacy" data-link>Privacy</a>
-        <a href="/legal/terms" data-link>Terms</a>
-        <a href="/legal/refunds" data-link>Refunds</a>
-        <a href="/legal/disclaimer" data-link>TEDx Notice</a>
-        <a href="/legal/contact" data-link>Contact</a>
-        <button type="button" class="btn-link" id="footer-cmd-btn">Ctrl+K</button>
+
+      <div class="footer-bottom">
+        <p class="footer-copy">
+          &copy; 2026 <strong>Speaker Booker</strong> &bull; Powered by EvolveX It Solutions. Independent curated bureau — not affiliated with or endorsed by TED or TEDx.
+        </p>
+        <div class="footer-bottom-actions">
+          <span class="footer-compliance">DPDP Act 2023 &bull; IT Act 2000</span>
+          <button type="button" class="footer-top-btn" id="footer-top-btn" aria-label="Back to top">&uarr; Top</button>
+        </div>
       </div>
     </div>
   </footer>
@@ -101,7 +164,7 @@
   <div id="chart-tooltip" class="chart-tooltip hidden"></div>
   <div id="toast-root" class="toast-root" aria-live="polite"></div>
 
-  <script type="module" src="/js/app.js?v=5.8"></script>
+  <script type="module" src="/js/app.js?v=5.9"></script>
 </body>
 
 </html>

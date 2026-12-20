@@ -34,9 +34,12 @@
   const easeInExpo = (t) => (t <= 0 ? 0 : Math.pow(2, 10 * t - 10));
   const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
+  const prevHtmlOverflow = document.documentElement.style.overflow;
+  document.documentElement.style.overflow = 'hidden';
+
   function buildScene() {
     dpr = Math.min(window.devicePixelRatio || 1, 2);
-    width = window.innerWidth;
+    width = document.documentElement.clientWidth || window.innerWidth;
     height = window.innerHeight;
     cx = width / 2;
     cy = height / 2;
@@ -47,9 +50,9 @@
     canvas.style.height = `${height}px`;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // Responsive font size so "Speaker Booker" spans comfortably in the middle
-    fontSize = Math.max(38, Math.min(118, Math.round(width * 0.105)));
-    const fontSpec = `800 ${fontSize}px "Inter", "Segoe UI", system-ui, -apple-system, sans-serif`;
+    // Responsive font size so "Speaker Booker" fits comfortably on every device (320px iPhone to 4K desktop)
+    fontSize = Math.max(24, Math.min(118, Math.round(width * 0.105)));
+    let fontSpec = `800 ${fontSize}px "Inter", "Segoe UI", system-ui, -apple-system, sans-serif`;
 
     // Offscreen canvas for crisp word rendering & pixel sampling
     const off = document.createElement('canvas');
@@ -62,11 +65,21 @@
     octx.textAlign = 'left';
 
     const word1 = 'Speaker';
-    const gap = fontSize * 0.28;
+    let gap = fontSize * 0.28;
     const word2 = 'Booker';
-    const w1 = octx.measureText(word1).width;
-    const w2 = octx.measureText(word2).width;
-    const totalW = w1 + gap + w2;
+    let w1 = octx.measureText(word1).width;
+    let w2 = octx.measureText(word2).width;
+    let totalW = w1 + gap + w2;
+    const maxSafeW = width * 0.88;
+    if (totalW > maxSafeW && totalW > 0) {
+      fontSize = Math.max(20, Math.floor(fontSize * (maxSafeW / totalW)));
+      fontSpec = `800 ${fontSize}px "Inter", "Segoe UI", system-ui, -apple-system, sans-serif`;
+      octx.font = fontSpec;
+      gap = fontSize * 0.28;
+      w1 = octx.measureText(word1).width;
+      w2 = octx.measureText(word2).width;
+      totalW = w1 + gap + w2;
+    }
     const startX = cx - totalW / 2;
 
     // Contrasting vibrant colors: "Speaker" electric cyan->indigo, "Booker" glowing amber->orange
@@ -159,13 +172,12 @@
     done = true;
     if (rafId) cancelAnimationFrame(rafId);
     window.removeEventListener('resize', onResize);
+    document.documentElement.style.overflow = prevHtmlOverflow;
     overlay.remove();
   }
 
-  let resizeTimer = 0;
   function onResize() {
-    clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(buildScene, 90);
+    buildScene();
   }
 
   buildScene();

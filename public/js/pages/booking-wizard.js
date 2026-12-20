@@ -102,7 +102,7 @@ export async function renderBookingWizard(container, { query, user, refreshAuth 
           </div>
         </div>
 
-        <div class="kv-grid" style="grid-template-columns:1fr 1fr;gap:0.7rem">
+        <div class="wizard-kv-grid">
           <div class="kv-item"><span>Event</span><strong>${escapeHtml(form.eventName || '—')}</strong></div>
           <div class="kv-item"><span>Date</span><strong>${form.eventDate ? escapeHtml(formatDate(form.eventDate)) : '—'}</strong></div>
           <div class="kv-item"><span>Mode</span><strong>${escapeHtml(form.eventMode)}</strong></div>

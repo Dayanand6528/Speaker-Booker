@@ -103,7 +103,7 @@ export function renderLegalPage(container, { params }) {
 
   container.innerHTML = `
     <div class="container reveal" style="max-width:980px">
-      <div class="grid-2" style="grid-template-columns:250px 1fr;align-items:start">
+      <div class="legal-layout">
         <aside class="card" style="padding:0.9rem">
           <strong class="text-sm" style="display:block;padding:0.35rem 0.6rem;color:var(--text-subtle);text-transform:uppercase;letter-spacing:0.04em">Legal Center</strong>
           <nav style="display:flex;flex-direction:column;gap:0.2rem;margin-top:0.35rem">

@@ -65,7 +65,7 @@ export async function renderSpeakerDetail(container, { params }) {
         </div>
       </div>
 
-      <div class="grid-2" style="align-items:start;grid-template-columns:1.55fr 1fr">
+      <div class="split-layout-wide">
         <div style="display:flex;flex-direction:column;gap:1.25rem">
           <div class="card">
             <h3 style="margin:0 0 0.65rem">Biography</h3>
