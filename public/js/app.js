@@ -6,7 +6,7 @@ import {
   openShortlistDrawer,
   renderCompareDock,
 } from './components.js';
-import { escapeHtml, formatTimeAgo, icons, openDrawer, roleLabel, showToast } from './ui.js';
+import { escapeHtml, formatTimeAgo, icons, openDrawer, openModal, roleLabel, showToast } from './ui.js';
 import { renderHome } from './pages/home.js';
 import { renderSpeakers } from './pages/speakers.js';
 import { renderSpeakerDetail } from './pages/speaker-detail.js';
@@ -20,14 +20,9 @@ import { renderLegalPage } from './pages/legal.js';
 const appEl = document.getElementById('app');
 const authControlsEl = document.getElementById('auth-controls');
 const hamburgerBtn = document.getElementById('hamburger-btn');
-const themeToggleBtn = document.getElementById('theme-toggle');
-const shortlistBtn = document.getElementById('shortlist-btn');
-const shortlistBadge = document.getElementById('shortlist-badge');
-const cmdTrigger = document.getElementById('cmd-trigger');
 const footerCmdBtn = document.getElementById('footer-cmd-btn');
 
 let currentUser = null;
-let notifDropdownOpen = false;
 let userDropdownOpen = false;
 
 // Strictly two themes only: 'dark' and 'light' (Lemon tone)
@@ -48,16 +43,12 @@ function applyTheme(rawTheme) {
   const theme = rawTheme === 'dark' ? 'dark' : 'light';
   document.documentElement.setAttribute('data-theme', theme);
   try { localStorage.setItem('sb_theme', theme); } catch { /* ignore */ }
-  themeToggleBtn.innerHTML = theme === 'dark' ? icons.sun : icons.moon;
   const nextLabel = theme === 'dark' ? 'Switch to Lemon Light theme' : 'Switch to Dark theme';
-  themeToggleBtn.setAttribute('title', nextLabel);
-  themeToggleBtn.setAttribute('aria-label', nextLabel);
-  if (footerThemeLabel) {
-    footerThemeLabel.textContent = theme === 'dark' ? 'Dark' : 'Lemon Light';
-  }
-  if (footerThemeToggle) {
-    footerThemeToggle.setAttribute('aria-label', nextLabel);
-  }
+  const themeText = theme === 'dark' ? 'Dark' : 'Lemon Light';
+  if (footerThemeLabel) footerThemeLabel.textContent = themeText;
+  if (footerThemeToggle) footerThemeToggle.setAttribute('aria-label', nextLabel);
+  const drawerThemeLabel = document.getElementById('lnav-theme-label');
+  if (drawerThemeLabel) drawerThemeLabel.textContent = themeText;
   if (themeColorMeta) {
     themeColorMeta.setAttribute('content', theme === 'dark' ? '#0d0d10' : '#fcfbe8');
   }
@@ -71,31 +62,77 @@ function toggleTheme() {
   applyTheme(next);
 }
 applyTheme(safeReadTheme() || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
-themeToggleBtn.addEventListener('click', toggleTheme);
 footerThemeToggle?.addEventListener('click', toggleTheme);
 footerTopBtn?.addEventListener('click', () => {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 });
 
-// Shortlist badge + compare dock reactive sync
+// Reactive shortlist badge inside open drawer + compare dock sync
 function syncShortlistBadge() {
   const count = store.getShortlist().length;
-  shortlistBadge.textContent = String(count);
-  shortlistBadge.classList.toggle('hidden', count === 0);
+  const drawerBadge = document.getElementById('lnav-shortlist-count');
+  if (drawerBadge) drawerBadge.textContent = String(count);
 }
 store.subscribe((event) => {
   if (event === 'shortlist') syncShortlistBadge();
   if (event === 'compare') renderCompareDock();
 });
-shortlistBtn.addEventListener('click', () => openShortlistDrawer());
 
-// Left-hand side 3-line hamburger navigation drawer (full-height, essential items only, expandable user menu at bottom)
+async function openNotificationsModal() {
+  if (!currentUser) return;
+  const data = await api.get('/api/notifications');
+  const items = data.notifications || [];
+  openModal({
+    title: `Notifications (${data.unreadCount || 0})`,
+    bodyHtml: `
+      <div class="flex-between mb-2">
+        <span class="text-sm text-muted">Latest booking, payment, and security updates.</span>
+        <button type="button" class="btn-link" id="modal-notif-read-all">Mark all read</button>
+      </div>
+      <div class="notif-list" style="max-height:55vh">
+        ${
+          items.length
+            ? items
+                .map(
+                  (n) => `
+            <button type="button" class="notif-item ${n.readAt ? '' : 'unread'}" data-modal-notif-id="${escapeHtml(n.id)}">
+              <strong>${escapeHtml(n.title)}</strong>
+              <span>${escapeHtml(n.body)}</span>
+              <span style="margin-top:0.2rem;font-size:0.72rem;opacity:0.75">${escapeHtml(formatTimeAgo(n.createdAt))}</span>
+            </button>
+          `
+                )
+                .join('')
+            : '<div class="empty-state" style="padding:1.5rem">No notifications yet.</div>'
+        }
+      </div>
+    `,
+    onMount: (root, close) => {
+      root.querySelector('#modal-notif-read-all')?.addEventListener('click', async () => {
+        await api.put('/api/notifications/read-all', {});
+        close();
+        await refreshAuth();
+      });
+      root.querySelectorAll('[data-modal-notif-id]').forEach((el) => {
+        el.addEventListener('click', async () => {
+          await api.put(`/api/notifications/${encodeURIComponent(el.dataset.modalNotifId)}/read`, {});
+          close();
+          await refreshAuth();
+        });
+      });
+    },
+  });
+}
+
+// Left-hand side merged 3-line navigation drawer (houses all navigation, search, shortlist, theme, notifications & account controls)
 function openLeftNav() {
   const isAdmin = Boolean(currentUser && currentUser.roles.includes('SUPER_ADMIN'));
   const path = window.location.pathname;
+  const currentTheme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'Dark' : 'Lemon Light';
   const userInitials = currentUser
     ? currentUser.fullName.split(' ').map((w) => w[0]).slice(0, 2).join('').toUpperCase()
     : '';
+  const unread = currentUser?.unreadNotifications || 0;
 
   openDrawer({
     title: '',
@@ -108,7 +145,8 @@ function openLeftNav() {
           <a href="/" class="left-nav-link ${path === '/' ? 'active' : ''}" data-lnav data-link><span>Home</span></a>
           <a href="/speakers" class="left-nav-link ${path.startsWith('/speakers') ? 'active' : ''}" data-lnav data-link><span>Verified Speakers</span></a>
           <a href="/request" class="left-nav-link ${path.startsWith('/request') ? 'active' : ''}" data-lnav data-link><span>Request Booking</span></a>
-          <button type="button" class="left-nav-link" id="lnav-shortlist"><span>Saved Shortlist</span><span class="badge badge-neutral">${store.getShortlist().length}</span></button>
+          <button type="button" class="left-nav-link" id="lnav-shortlist"><span>Saved Shortlist</span><span class="badge badge-neutral" id="lnav-shortlist-count">${store.getShortlist().length}</span></button>
+          <button type="button" class="left-nav-link" id="lnav-search"><span>Quick Search</span><kbd>Ctrl K</kbd></button>
         </div>
 
         ${
@@ -117,11 +155,17 @@ function openLeftNav() {
           <div class="left-nav-section">
             <div class="left-nav-heading">Workspace</div>
             <a href="/my-bookings" class="left-nav-link ${path === '/my-bookings' ? 'active' : ''}" data-lnav data-link><span>My Bookings</span></a>
+            <button type="button" class="left-nav-link" id="lnav-notifications"><span>Notifications</span>${unread > 0 ? `<span class="badge badge-accent">${unread}</span>` : '<span class="badge badge-neutral">0</span>'}</button>
             ${isAdmin ? `<a href="/dashboard" class="left-nav-link ${path === '/dashboard' ? 'active' : ''}" data-lnav data-link><span>Admin Console</span></a>` : ''}
           </div>
         `
             : ''
         }
+
+        <div class="left-nav-section">
+          <div class="left-nav-heading">Appearance</div>
+          <button type="button" class="left-nav-link" id="lnav-theme-toggle"><span>Theme</span><span class="badge badge-neutral" id="lnav-theme-label">${escapeHtml(currentTheme)}</span></button>
+        </div>
       </div>
 
       <div class="left-nav-footer">
@@ -139,7 +183,6 @@ function openLeftNav() {
           `
               : `
             <a href="/auth/login" class="left-nav-link" data-lnav data-link><span>Sign In</span></a>
-            <a href="/auth/register" class="left-nav-link" data-lnav data-link><span>Sign Up</span></a>
           `
           }
         </div>
@@ -150,7 +193,7 @@ function openLeftNav() {
           </span>
           <div style="min-width:0;flex:1;text-align:left">
             <strong style="display:block;font-size:0.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${currentUser ? escapeHtml(currentUser.fullName) : 'Account'}</strong>
-            <div class="text-subtle" style="font-size:0.75rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${currentUser ? escapeHtml(currentUser.email) : 'Sign in or sign up'}</div>
+            <div class="text-subtle" style="font-size:0.75rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${currentUser ? escapeHtml(currentUser.email) : 'Sign in to continue'}</div>
             ${currentUser ? `<span class="badge badge-accent" style="margin-top:0.2rem">${escapeHtml(roleLabel(currentUser.role))}</span>` : ''}
           </div>
           <span class="left-nav-user-caret" id="lnav-user-caret" aria-hidden="true">▾</span>
@@ -168,6 +211,17 @@ function openLeftNav() {
         wrapClose();
         openShortlistDrawer();
       });
+      document.getElementById('lnav-search')?.addEventListener('click', () => {
+        wrapClose();
+        launchCmd();
+      });
+      document.getElementById('lnav-notifications')?.addEventListener('click', () => {
+        wrapClose();
+        openNotificationsModal();
+      });
+      document.getElementById('lnav-theme-toggle')?.addEventListener('click', () => {
+        toggleTheme();
+      });
       const userToggle = document.getElementById('lnav-user-toggle');
       const userMenu = document.getElementById('lnav-user-menu');
       const userCaret = document.getElementById('lnav-user-caret');
@@ -184,7 +238,6 @@ function openLeftNav() {
         } finally {
           api.setAuthToken(null);
           currentUser = null;
-          notifDropdownOpen = false;
           userDropdownOpen = false;
           renderHeaderAuth();
           wrapClose();
@@ -200,7 +253,6 @@ hamburgerBtn.addEventListener('click', openLeftNav);
 
 // Global Command Palette (Ctrl+K / Cmd+K)
 const launchCmd = () => openCommandPalette({ navigate, user: currentUser, toggleTheme });
-cmdTrigger.addEventListener('click', launchCmd);
 footerCmdBtn?.addEventListener('click', launchCmd);
 window.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -223,39 +275,27 @@ async function refreshAuth() {
 function renderHeaderAuth() {
   if (!currentUser) {
     authControlsEl.innerHTML = `
-      <a href="/auth/login" class="btn btn-ghost btn-sm" data-link>Sign In</a>
-      <a href="/auth/register" class="btn btn-primary btn-sm" data-link>Sign Up</a>
+      <a href="/auth/login" class="btn btn-primary btn-sm" data-link>Sign In</a>
     `;
     return;
   }
 
-  const badge =
-    currentUser.unreadNotifications > 0
-      ? `<span class="notif-badge">${currentUser.unreadNotifications}</span>`
-      : '';
+  const unread = currentUser.unreadNotifications || 0;
   const isAdmin = currentUser.roles.includes('SUPER_ADMIN');
   const firstName = currentUser.fullName.split(' ')[0];
 
   authControlsEl.innerHTML = `
-    <button type="button" class="icon-btn" id="notif-btn" aria-label="Notifications" title="Notifications">
-      ${icons.bell}
-      ${badge}
-    </button>
     <button type="button" class="user-menu-btn" id="user-menu-btn" aria-label="Account menu" aria-expanded="false" title="${escapeHtml(currentUser.fullName)}">
       ${currentUser.avatarUrl ? `<img src="${escapeHtml(currentUser.avatarUrl)}" alt="${escapeHtml(currentUser.fullName)}" style="width:22px;height:22px;border-radius:50%;object-fit:cover;border:1px solid var(--border)" />` : icons.user}
       <span class="user-menu-label">${escapeHtml(firstName)}</span>
       <span class="live-status-dot" aria-hidden="true"></span>
     </button>
-    <div id="notif-dropdown-mount"></div>
     <div id="user-dropdown-mount"></div>
   `;
 
   document.getElementById('user-menu-btn').addEventListener('click', (e) => {
     e.stopPropagation();
     userDropdownOpen = !userDropdownOpen;
-    notifDropdownOpen = false;
-    const notifMount = document.getElementById('notif-dropdown-mount');
-    if (notifMount) notifMount.innerHTML = '';
     const mount = document.getElementById('user-dropdown-mount');
     const trigger = document.getElementById('user-menu-btn');
     trigger?.setAttribute('aria-expanded', String(userDropdownOpen));
@@ -279,6 +319,7 @@ function renderHeaderAuth() {
         </div>
         <div class="user-dropdown-actions">
           <a href="/my-bookings" class="user-dropdown-item" data-user-nav data-link>My Bookings &amp; Profile</a>
+          <button type="button" class="user-dropdown-item" id="user-dropdown-notifs">Notifications${unread > 0 ? ` (${unread})` : ''}</button>
           ${isAdmin ? `<a href="/dashboard" class="user-dropdown-item" data-user-nav data-link>Admin Console</a>` : ''}
           <button type="button" class="user-dropdown-item danger" id="user-dropdown-logout">Sign Out</button>
         </div>
@@ -293,6 +334,13 @@ function renderHeaderAuth() {
       });
     });
 
+    document.getElementById('user-dropdown-notifs')?.addEventListener('click', () => {
+      userDropdownOpen = false;
+      trigger?.setAttribute('aria-expanded', 'false');
+      mount.innerHTML = '';
+      openNotificationsModal();
+    });
+
     document.getElementById('user-dropdown-logout')?.addEventListener('click', async () => {
       try {
         await api.post('/api/auth/logout', {});
@@ -301,7 +349,6 @@ function renderHeaderAuth() {
       } finally {
         api.setAuthToken(null);
         currentUser = null;
-        notifDropdownOpen = false;
         userDropdownOpen = false;
         renderHeaderAuth();
         showToast('Signed out', 'info');
@@ -309,70 +356,12 @@ function renderHeaderAuth() {
       }
     });
   });
-
-  document.getElementById('notif-btn').addEventListener('click', async (e) => {
-    e.stopPropagation();
-    notifDropdownOpen = !notifDropdownOpen;
-    userDropdownOpen = false;
-    document.getElementById('user-menu-btn')?.setAttribute('aria-expanded', 'false');
-    const userMount = document.getElementById('user-dropdown-mount');
-    if (userMount) userMount.innerHTML = '';
-    const mount = document.getElementById('notif-dropdown-mount');
-    if (!notifDropdownOpen) {
-      mount.innerHTML = '';
-      return;
-    }
-    const data = await api.get('/api/notifications');
-    const items = data.notifications || [];
-    mount.innerHTML = `
-      <div class="notif-dropdown">
-        <div class="notif-head">
-          <span>Notifications (${data.unreadCount})</span>
-          <button type="button" class="btn-link" id="notif-read-all">Mark all read</button>
-        </div>
-        <div class="notif-list">
-          ${
-            items.length
-              ? items
-                  .map(
-                    (n) => `
-              <button type="button" class="notif-item ${n.readAt ? '' : 'unread'}" data-notif-id="${escapeHtml(n.id)}">
-                <strong>${escapeHtml(n.title)}</strong>
-                <span>${escapeHtml(n.body)}</span>
-                <span style="margin-top:0.2rem;font-size:0.72rem;opacity:0.75">${escapeHtml(formatTimeAgo(n.createdAt))}</span>
-              </button>
-            `
-                  )
-                  .join('')
-              : '<div class="empty-state" style="padding:1.25rem">No notifications yet.</div>'
-          }
-        </div>
-      </div>
-    `;
-
-    document.getElementById('notif-read-all')?.addEventListener('click', async () => {
-      await api.put('/api/notifications/read-all', {});
-      notifDropdownOpen = false;
-      await refreshAuth();
-    });
-
-    mount.querySelectorAll('[data-notif-id]').forEach((el) => {
-      el.addEventListener('click', async () => {
-        await api.put(`/api/notifications/${encodeURIComponent(el.dataset.notifId)}/read`, {});
-        notifDropdownOpen = false;
-        await refreshAuth();
-      });
-    });
-  });
 }
 
 document.addEventListener('click', (e) => {
-  if ((notifDropdownOpen || userDropdownOpen) && !e.target.closest('#auth-controls')) {
-    notifDropdownOpen = false;
+  if (userDropdownOpen && !e.target.closest('#auth-controls')) {
     userDropdownOpen = false;
     document.getElementById('user-menu-btn')?.setAttribute('aria-expanded', 'false');
-    const mount = document.getElementById('notif-dropdown-mount');
-    if (mount) mount.innerHTML = '';
     const userMount = document.getElementById('user-dropdown-mount');
     if (userMount) userMount.innerHTML = '';
   }
@@ -394,12 +383,9 @@ const routes = [
 ];
 
 async function navigate(target, { replace = false } = {}) {
-  if (notifDropdownOpen || userDropdownOpen) {
-    notifDropdownOpen = false;
+  if (userDropdownOpen) {
     userDropdownOpen = false;
     document.getElementById('user-menu-btn')?.setAttribute('aria-expanded', 'false');
-    const mount = document.getElementById('notif-dropdown-mount');
-    if (mount) mount.innerHTML = '';
     const userMount = document.getElementById('user-dropdown-mount');
     if (userMount) userMount.innerHTML = '';
   }

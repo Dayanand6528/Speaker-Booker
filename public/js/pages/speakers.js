@@ -24,16 +24,27 @@ export async function renderSpeakers(container, { query }) {
   const categories = catsRes.categories || [];
   const cities = allRes.cities || [];
   const languages = allRes.languages || [];
-  const maxAvailableFee = Math.max(400000, ...allSpeakers.map((s) => Number(s.feeRangeMax || 0)));
+  const fees = allSpeakers.map((s) => Number(s.feeRangeMin || 0)).filter((n) => n > 0);
+  const minAvailableFee = fees.length ? Math.max(0, Math.floor(Math.min(...fees) / 10000) * 10000) : 0;
+  const maxAvailableFee = Math.max(400000, ...allSpeakers.map((s) => Number(s.feeRangeMax || s.feeRangeMin || 0)));
+  const qMaxFee = Number(query.get('maxFee'));
+
+  const getSpeakerTopics = (s) => {
+    const out = new Set();
+    (s.presentationTopics || []).forEach((t) => { if (t) out.add(t); });
+    (s.expertise || []).forEach((t) => { if (t) out.add(t); });
+    return [...out];
+  };
 
   let state = {
     category: query.get('category') || '',
+    topic: query.get('topic') || '',
     search: query.get('search') || '',
     indianState: query.get('state') || '',
     city: query.get('city') || '',
     language: query.get('language') || '',
     minExp: 0,
-    maxFee: maxAvailableFee,
+    maxFee: Number.isFinite(qMaxFee) && qMaxFee > 0 ? Math.min(maxAvailableFee, Math.max(minAvailableFee, qMaxFee)) : maxAvailableFee,
     tedxOnly: query.get('tedx') === 'true',
     verifiedOnly: false,
     sort: 'rating',
@@ -58,7 +69,10 @@ export async function renderSpeakers(container, { query }) {
 
       <div class="card mb-2">
         <div class="filter-bar">
-          <input type="search" id="sp-search" class="input" placeholder="Search name, topic, expertise, or city…" value="${escapeHtml(state.search)}" />
+          <input type="search" id="sp-search" class="input" placeholder="Search name, topic, expertise, city, or state…" value="${escapeHtml(state.search)}" />
+          <select id="sp-topic" class="select" style="max-width:210px">
+            <option value="">All topics &amp; expertise</option>
+          </select>
           <select id="sp-state" class="select" style="max-width:190px">
             ${renderIndianStateOptions(state.indianState, { placeholder: 'All States / UTs' })}
           </select>
@@ -88,12 +102,12 @@ export async function renderSpeakers(container, { query }) {
         </div>
 
         <div class="flex-between mb-1" style="gap:1rem">
-          <div style="flex:1;min-width:220px;max-width:340px">
+          <div style="flex:1;min-width:220px;max-width:360px">
             <div class="flex-between text-subtle" style="font-size:0.78rem;margin-bottom:0.25rem">
               <span>Max Starting Fee</span>
               <strong id="sp-fee-val" style="color:var(--text)">${formatCurrency(state.maxFee)}</strong>
             </div>
-            <input type="range" id="sp-fee" class="range-slider" min="90000" max="${maxAvailableFee}" step="10000" value="${state.maxFee}" />
+            <input type="range" id="sp-fee" class="range-slider" min="${minAvailableFee}" max="${maxAvailableFee}" step="10000" value="${state.maxFee}" />
           </div>
           <button type="button" id="sp-clear" class="btn btn-ghost btn-sm">Reset Filters</button>
         </div>
@@ -126,6 +140,7 @@ export async function renderSpeakers(container, { query }) {
   const countEl = document.getElementById('sp-count');
   const pillsEl = document.getElementById('sp-active-pills');
   const searchInput = document.getElementById('sp-search');
+  const topicSelect = document.getElementById('sp-topic');
   const stateSelect = document.getElementById('sp-state');
   const citySelect = document.getElementById('sp-city');
   const langSelect = document.getElementById('sp-lang');
@@ -135,12 +150,28 @@ export async function renderSpeakers(container, { query }) {
   const feeSlider = document.getElementById('sp-fee');
   const feeVal = document.getElementById('sp-fee-val');
 
+  const populateTopics = () => {
+    const catObj = state.category ? categories.find((c) => c.slug === state.category || c.code === state.category) : null;
+    const code = catObj?.code || state.category;
+    const topicSet = new Set();
+    allSpeakers
+      .filter((s) => !code || (s.categories || []).includes(code))
+      .forEach((s) => getSpeakerTopics(s).forEach((t) => topicSet.add(t)));
+    if (state.topic && !topicSet.has(state.topic)) topicSet.add(state.topic);
+    const sorted = [...topicSet].sort((a, b) => a.localeCompare(b));
+    topicSelect.innerHTML = `<option value="">All topics &amp; expertise</option>${sorted.map((t) => `<option value="${escapeHtml(t)}" ${t === state.topic ? 'selected' : ''}>${escapeHtml(t)}</option>`).join('')}`;
+  };
+
   const getFiltered = () => {
     let list = [...allSpeakers];
     if (state.category) {
       const catObj = categories.find((c) => c.slug === state.category || c.code === state.category);
       const code = catObj?.code || state.category;
       list = list.filter((s) => (s.categories || []).includes(code));
+    }
+    if (state.topic) {
+      const qTopic = state.topic.toLowerCase();
+      list = list.filter((s) => getSpeakerTopics(s).some((t) => t.toLowerCase() === qTopic || t.toLowerCase().includes(qTopic)));
     }
     if (state.indianState) {
       list = list.filter((s) => (s.state || '').toLowerCase() === state.indianState.toLowerCase());
@@ -163,7 +194,7 @@ export async function renderSpeakers(container, { query }) {
     if (state.search) {
       const q = state.search.toLowerCase();
       list = list.filter((s) =>
-        `${s.name} ${s.headline} ${s.shortBio} ${(s.expertise || []).join(' ')} ${s.city || ''}`
+        `${s.name} ${s.headline} ${s.shortBio} ${(s.expertise || []).join(' ')} ${(s.presentationTopics || []).join(' ')} ${s.city || ''} ${s.state || ''}`
           .toLowerCase()
           .includes(q)
       );
@@ -190,8 +221,11 @@ export async function renderSpeakers(container, { query }) {
   const paintActivePills = () => {
     const pills = [];
     if (state.category) pills.push(['category', `Category: ${state.category}`]);
+    if (state.topic) pills.push(['topic', `Topic: ${state.topic}`]);
     if (state.indianState) pills.push(['indianState', `State: ${state.indianState}`]);
     if (state.city) pills.push(['city', `City: ${state.city}`]);
+    if (state.language) pills.push(['language', `Language: ${state.language}`]);
+    if (state.tedxOnly) pills.push(['tedxOnly', 'TEDx']);
     if (state.verifiedOnly) pills.push(['verifiedOnly', 'Verified only']);
     if (state.maxFee < maxAvailableFee) pills.push(['maxFee', `≤ ${formatCurrency(state.maxFee)}`]);
     if (state.search) pills.push(['search', `"${state.search}"`]);
@@ -203,9 +237,12 @@ export async function renderSpeakers(container, { query }) {
     pillsEl.querySelectorAll('[data-drop]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const k = btn.dataset.drop;
-        if (k === 'category') state.category = '';
+        if (k === 'category') { state.category = ''; populateTopics(); }
+        if (k === 'topic') { state.topic = ''; topicSelect.value = ''; }
         if (k === 'indianState') { state.indianState = ''; stateSelect.value = ''; }
         if (k === 'city') { state.city = ''; citySelect.value = ''; }
+        if (k === 'language') { state.language = ''; langSelect.value = ''; }
+        if (k === 'tedxOnly') { state.tedxOnly = false; tedxCheck.checked = false; }
         if (k === 'verifiedOnly') { state.verifiedOnly = false; verifiedCheck.checked = false; }
         if (k === 'maxFee') { state.maxFee = maxAvailableFee; feeSlider.value = maxAvailableFee; feeVal.textContent = formatCurrency(maxAvailableFee); }
         if (k === 'search') { state.search = ''; searchInput.value = ''; }
@@ -231,7 +268,7 @@ export async function renderSpeakers(container, { query }) {
       resultsEl.innerHTML = `
         <div class="card table-wrap reveal">
           <table class="data-table">
-            <thead><tr><th>Speaker</th><th>City</th><th>Rating</th><th>Talks</th><th>Fee Range</th><th>Actions</th></tr></thead>
+            <thead><tr><th>Speaker</th><th>Location</th><th>Rating</th><th>Talks</th><th>Fee Range</th><th>Actions</th></tr></thead>
             <tbody>
               ${list
                 .map((s) => {
@@ -248,7 +285,7 @@ export async function renderSpeakers(container, { query }) {
                       </div>
                     </div>
                   </td>
-                  <td>${escapeHtml(s.city || '—')}</td>
+                  <td>${escapeHtml([s.city, s.state].filter(Boolean).join(', ') || 'India')}</td>
                   <td><strong>★ ${Number(s.ratingAverage || 0).toFixed(2)}</strong></td>
                   <td>${s.bookingCount || 0}</td>
                   <td><strong>${escapeHtml(s.feeRange)}</strong></td>
@@ -272,6 +309,7 @@ export async function renderSpeakers(container, { query }) {
     bindSpeakerCardActions(resultsEl);
   };
 
+  populateTopics();
   paint();
 
   let searchTimer = null;
@@ -282,6 +320,7 @@ export async function renderSpeakers(container, { query }) {
       paint();
     }, 150);
   });
+  topicSelect.addEventListener('change', () => { state.topic = topicSelect.value; paint(); });
   stateSelect.addEventListener('change', () => { state.indianState = stateSelect.value; paint(); });
   citySelect.addEventListener('change', () => { state.city = citySelect.value; paint(); });
   langSelect.addEventListener('change', () => { state.language = langSelect.value; paint(); });
@@ -306,13 +345,17 @@ export async function renderSpeakers(container, { query }) {
     const btn = e.target.closest('[data-cat]');
     if (!btn) return;
     state.category = btn.dataset.cat || '';
+    state.topic = '';
+    populateTopics();
     document.querySelectorAll('#sp-cats .chip').forEach((el) => el.classList.toggle('active', el === btn));
     paint();
   });
 
   document.getElementById('sp-clear').addEventListener('click', () => {
-    state = { ...state, category: '', search: '', indianState: '', city: '', language: '', tedxOnly: false, maxFee: maxAvailableFee, verifiedOnly: false, sort: 'rating' };
+    state = { ...state, category: '', topic: '', search: '', indianState: '', city: '', language: '', tedxOnly: false, maxFee: maxAvailableFee, verifiedOnly: false, sort: 'rating' };
     searchInput.value = '';
+    populateTopics();
+    topicSelect.value = '';
     stateSelect.value = '';
     citySelect.value = '';
     langSelect.value = '';

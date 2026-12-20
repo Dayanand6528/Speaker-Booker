@@ -114,17 +114,25 @@ export async function renderHome(container, { user } = {}) {
         <div class="matcher-card">
           <div class="matcher-grid">
             <div>
-              <div class="field">
-                <label for="m-cat">Primary Topic</label>
-                <select id="m-cat" class="select">
-                  <option value="">Any topic</option>
-                  ${categories.map((c) => `<option value="${escapeHtml(c.code)}">${escapeHtml(c.name)}</option>`).join('')}
-                </select>
+              <div class="form-row">
+                <div class="field">
+                  <label for="m-cat">Category / Domain</label>
+                  <select id="m-cat" class="select">
+                    <option value="">Any category</option>
+                    ${categories.map((c) => `<option value="${escapeHtml(c.code)}">${escapeHtml(c.name)}</option>`).join('')}
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="m-topic">Specific Topic / Expertise</label>
+                  <select id="m-topic" class="select">
+                    <option value="">Any topic</option>
+                  </select>
+                </div>
               </div>
               <div class="field">
-                <label for="m-budget">Target Fee Ceiling: <strong id="m-budget-val" style="color:var(--accent)">₹2,60,000</strong></label>
-                <input id="m-budget" type="range" min="100000" max="450000" step="10000" value="260000" class="range-slider" />
-                <div class="flex-between text-subtle" style="font-size:0.74rem"><span>₹1,00,000</span><span>₹4,50,000</span></div>
+                <label for="m-budget">Target Fee Ceiling: <strong id="m-budget-val" style="color:var(--accent)">₹2,50,000</strong></label>
+                <input id="m-budget" type="range" min="50000" max="500000" step="10000" value="250000" class="range-slider" />
+                <div class="flex-between text-subtle" style="font-size:0.74rem"><span id="m-budget-min-lbl">₹50,000</span><span id="m-budget-max-lbl">₹5,00,000</span></div>
               </div>
               <div class="form-row">
                 <div class="field">
@@ -151,8 +159,8 @@ export async function renderHome(container, { user } = {}) {
             </div>
             <div>
               <div class="flex-between mb-1">
-                <strong class="text-sm">Top Live Matches</strong>
-                <span class="text-subtle" style="font-size:0.76rem">Indicative match only</span>
+                <strong class="text-sm" id="m-match-heading">Top Live Matches</strong>
+                <a href="/speakers" id="m-see-all" class="btn-link text-sm" data-link>See all matching →</a>
               </div>
               <div id="m-results" style="display:flex;flex-direction:column;gap:0.65rem"></div>
             </div>
@@ -297,61 +305,135 @@ export async function renderHome(container, { user } = {}) {
   bindSpeakerCardActions(container);
 
   const catEl = document.getElementById('m-cat');
+  const topicEl = document.getElementById('m-topic');
   const budgetEl = document.getElementById('m-budget');
   const budgetValEl = document.getElementById('m-budget-val');
+  const budgetMinLbl = document.getElementById('m-budget-min-lbl');
+  const budgetMaxLbl = document.getElementById('m-budget-max-lbl');
   const formatEl = document.getElementById('m-format');
   const stateEl = document.getElementById('m-state');
   const totalGstEl = document.getElementById('m-total-gst');
+  const matchHeadingEl = document.getElementById('m-match-heading');
+  const seeAllEl = document.getElementById('m-see-all');
   const resultsEl = document.getElementById('m-results');
   const FORMAT_MULT = { keynote: 1, fireside_chat: 0.85, workshop: 1.25 };
+
+  // Dynamic fee slider bounds from real speaker data
+  const speakerFees = allSpeakers.map((s) => Number(s.feeRangeMin || 0)).filter((n) => n > 0);
+  const dynMinFee = speakerFees.length ? Math.max(10000, Math.floor(Math.min(...speakerFees) / 10000) * 10000) : 50000;
+  const dynMaxFee = speakerFees.length ? Math.max(400000, Math.ceil((Math.max(...speakerFees) * 1.25) / 10000) * 10000) : 500000;
+  budgetEl.min = String(dynMinFee);
+  budgetEl.max = String(dynMaxFee);
+  budgetEl.value = String(Math.min(dynMaxFee, Math.max(dynMinFee, 260000)));
+  if (budgetMinLbl) budgetMinLbl.textContent = formatCurrency(dynMinFee);
+  if (budgetMaxLbl) budgetMaxLbl.textContent = formatCurrency(dynMaxFee);
+
+  const getSpeakerTopics = (s) => {
+    const out = new Set();
+    (s.presentationTopics || []).forEach((t) => { if (t) out.add(t); });
+    (s.expertise || []).forEach((t) => { if (t) out.add(t); });
+    return [...out];
+  };
+
+  const populateTopicOptions = () => {
+    const selectedCat = catEl.value;
+    const prevTopic = topicEl.value;
+    const topicSet = new Set();
+    allSpeakers
+      .filter((s) => !selectedCat || (s.categories || []).includes(selectedCat))
+      .forEach((s) => getSpeakerTopics(s).forEach((t) => topicSet.add(t)));
+    const sorted = [...topicSet].sort((a, b) => a.localeCompare(b));
+    topicEl.innerHTML = `<option value="">Any topic</option>${sorted.map((t) => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join('')}`;
+    if (prevTopic && topicSet.has(prevTopic)) topicEl.value = prevTopic;
+  };
 
   const updateMatches = () => {
     const budget = Number(budgetEl.value);
     const cat = catEl.value;
+    const topic = topicEl.value;
     const format = formatEl.value;
     const chosenState = stateEl.value;
     const mult = FORMAT_MULT[format] || 1;
     budgetValEl.textContent = formatCurrency(budget);
 
-    const scored = allSpeakers
-      .map((s) => {
-        const estFee = Math.round(Number(s.feeRangeMin || 150000) * mult);
-        let score = 52;
-        if (cat) score += (s.categories || []).includes(cat) ? 28 : -16;
-        else score += 14;
-        if (estFee <= budget) score += 16;
-        else score -= Math.min(24, Math.round((estFee - budget) / 15000));
-        if (chosenState && s.state && s.state.toLowerCase() === chosenState.toLowerCase()) score += 10;
-        score += Math.round(((s.ratingAverage || 4.5) - 4.5) * 14);
-        score = Math.max(22, Math.min(99, score));
-        return { s, estFee, score };
-      })
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 3);
+    const qs = new URLSearchParams();
+    if (cat) {
+      const catObj = categories.find((c) => c.code === cat);
+      qs.set('category', catObj?.slug || cat);
+    }
+    if (topic) qs.set('topic', topic);
+    if (chosenState) qs.set('state', chosenState);
+    if (budget < dynMaxFee) qs.set('maxFee', String(Math.round(budget / mult)));
+    seeAllEl.setAttribute('href', `/speakers${qs.toString() ? `?${qs.toString()}` : ''}`);
 
-    if (scored[0]) totalGstEl.textContent = formatCurrency(Math.round(scored[0].estFee * 1.18));
+    const evaluateSpeaker = (s) => {
+      const estFee = Math.round(Number(s.feeRangeMin || 150000) * mult);
+      const spTopics = getSpeakerTopics(s).map((t) => t.toLowerCase());
+      const matchesCat = !cat || (s.categories || []).includes(cat);
+      const matchesTopic = !topic || spTopics.some((t) => t === topic.toLowerCase() || t.includes(topic.toLowerCase()));
+      const matchesState = !chosenState || Boolean(s.state && s.state.toLowerCase() === chosenState.toLowerCase());
+      const matchesBudget = estFee <= budget;
+      const exactMatch = matchesCat && matchesTopic && matchesState && matchesBudget;
 
-    resultsEl.innerHTML = scored
+      let score = 45;
+      score += matchesCat ? (cat ? 24 : 12) : -18;
+      score += matchesTopic ? (topic ? 20 : 8) : -16;
+      score += matchesBudget ? 14 : -Math.min(26, Math.round((estFee - budget) / 15000));
+      if (chosenState) score += matchesState ? 12 : -14;
+      score += Math.round(((s.ratingAverage || 4.5) - 4.5) * 14);
+      score = Math.max(18, Math.min(99, score));
+      return { s, estFee, score, exactMatch, matchesCat, matchesTopic, matchesState, matchesBudget };
+    };
+
+    const allScored = allSpeakers.map(evaluateSpeaker).sort((a, b) => Number(b.exactMatch) - Number(a.exactMatch) || b.score - a.score);
+    const exactMatches = allScored.filter((x) => x.exactMatch);
+    const showingExact = exactMatches.length > 0;
+    const displayList = (showingExact ? exactMatches : allScored).slice(0, 3);
+
+    matchHeadingEl.textContent = showingExact
+      ? `${exactMatches.length} Exact Match${exactMatches.length === 1 ? '' : 'es'} (Topic + State + Budget)`
+      : 'No Exact Match — Closest Alternatives';
+
+    totalGstEl.textContent = displayList[0] ? formatCurrency(Math.round(displayList[0].estFee * 1.18)) : '—';
+
+    if (!displayList.length) {
+      resultsEl.innerHTML = `<div class="empty-state" style="padding:1rem">No published speakers available yet.</div>`;
+      return;
+    }
+
+    const reqQuery = (s) => {
+      const p = new URLSearchParams({ speaker: s.slug || s.id, format });
+      if (chosenState) p.set('state', chosenState);
+      p.set('budget', String(budget));
+      return p.toString();
+    };
+
+    resultsEl.innerHTML = displayList
       .map(
-        ({ s, estFee, score }) => `
+        ({ s, estFee, score, exactMatch }) => `
       <div class="matcher-result-item">
         ${speakerAvatarHtml(s, 'speaker-avatar-sm')}
         <div style="flex:1;min-width:0">
-          <div class="flex-between">
+          <div class="flex-between" style="gap:0.4rem">
             <a href="/speakers/${escapeHtml(s.slug || s.id)}" data-link><strong>${escapeHtml(s.name)}</strong></a>
-            <span class="badge ${score >= 85 ? 'badge-success' : 'badge-accent'}">${score}% Fit</span>
+            <span class="badge ${exactMatch ? 'badge-success' : 'badge-accent'}">${exactMatch ? `${score}% Exact` : `${score}% Close`}</span>
           </div>
           <div class="text-subtle" style="font-size:0.78rem">${escapeHtml(categoryLabel((s.categories || [])[0] || 'OTHER'))} • ${escapeHtml([s.city, s.state].filter(Boolean).join(', ') || 'India')} • Est. ${formatCurrency(estFee)}</div>
           <div class="match-bar"><div class="match-bar-fill" style="width:${score}%"></div></div>
         </div>
-        <a href="/request?speaker=${encodeURIComponent(s.slug || s.id)}&format=${encodeURIComponent(format)}" class="btn btn-primary btn-sm" data-link>Request</a>
+        <a href="/request?${reqQuery(s)}" class="btn btn-primary btn-sm" data-link>Request</a>
       </div>
     `
       )
       .join('');
   };
 
-  [catEl, budgetEl, formatEl, stateEl].forEach((el) => el.addEventListener('input', updateMatches));
+  populateTopicOptions();
+  catEl.addEventListener('change', () => { populateTopicOptions(); updateMatches(); });
+  [topicEl, budgetEl, formatEl, stateEl].forEach((el) => {
+    el.addEventListener('input', updateMatches);
+    el.addEventListener('change', updateMatches);
+  });
   updateMatches();
 
   if (isAdmin) {

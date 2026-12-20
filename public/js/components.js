@@ -340,15 +340,14 @@ export async function openCommandPalette({ navigate, user, toggleTheme }) {
     ...(user
       ? [{ group: 'Pages', label: 'My Bookings', sub: 'Track requests, payments & invoices', action: () => navigate('/my-bookings') }]
       : [
-          { group: 'Pages', label: 'Sign In', sub: 'Access your bookings or Admin Console', action: () => navigate('/auth/login') },
-          { group: 'Pages', label: 'Sign Up', sub: 'Customer or Speaker sign up', action: () => navigate('/auth/register') },
+          { group: 'Pages', label: 'Sign In', sub: 'Access bookings, Admin Console, or switch to Sign Up', action: () => navigate('/auth/login') },
         ]),
     ...(user?.roles?.includes('SUPER_ADMIN')
       ? [{ group: 'Pages', label: 'Admin Console', sub: 'Kanban pipeline, analytics & speaker curation', action: () => navigate('/dashboard') }]
       : []),
     { group: 'Actions', label: 'Open Saved Shortlist', sub: `${store.getShortlist().length} saved speaker(s)`, action: () => openShortlistDrawer() },
     { group: 'Actions', label: 'Compare Selected Speakers', sub: `${store.getCompare().length}/3 selected`, action: () => openCompareModal() },
-    { group: 'Actions', label: 'Toggle Dark / Light Mode', sub: 'Switch appearance theme', action: toggleTheme },
+    { group: 'Actions', label: 'Toggle Dark / Lemon Light Theme', sub: 'Switch appearance theme', action: toggleTheme },
     ...speakers.map((s) => ({
       group: 'Speakers',
       label: s.name,

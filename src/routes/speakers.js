@@ -217,11 +217,14 @@ export function registerSpeakerRoutes(router) {
     const includeAll = isAdmin && query.get('all') === 'true';
 
     const category = query.get('category')?.trim() || '';
+    const topic = query.get('topic')?.trim() || '';
     const search = query.get('search')?.trim() || '';
     const city = query.get('city')?.trim() || '';
     const state = query.get('state')?.trim() || '';
     const language = query.get('language')?.trim() || '';
     const minExperience = query.get('minExperience');
+    const minFee = query.get('minFee');
+    const maxFee = query.get('maxFee');
     const tedx = query.get('tedx');
     const verified = query.get('verified');
 
@@ -261,6 +264,19 @@ export function registerSpeakerRoutes(router) {
     if (verified === 'true') {
       conditions.push(`s.verification_status = 'VERIFIED'`);
     }
+    if (topic) {
+      const likeTopic = `%${topic.toLowerCase()}%`;
+      conditions.push(`(LOWER(COALESCE(s.presentation_topics_json, '[]')) LIKE ? OR LOWER(COALESCE(s.expertise_areas_json, '[]')) LIKE ?)`);
+      params.push(likeTopic, likeTopic);
+    }
+    if (minFee !== null && minFee !== '' && Number.isFinite(Number(minFee)) && Number(minFee) >= 0) {
+      conditions.push('COALESCE(s.fee_range_max, s.fee_range_min, 0) >= ?');
+      params.push(Number(minFee));
+    }
+    if (maxFee !== null && maxFee !== '' && Number.isFinite(Number(maxFee)) && Number(maxFee) >= 0) {
+      conditions.push('COALESCE(s.fee_range_min, 0) <= ?');
+      params.push(Number(maxFee));
+    }
     if (search) {
       const like = `%${search.toLowerCase()}%`;
       conditions.push(`(
@@ -268,9 +284,11 @@ export function registerSpeakerRoutes(router) {
         LOWER(s.headline) LIKE ? OR
         LOWER(s.short_bio) LIKE ? OR
         LOWER(s.expertise_areas_json) LIKE ? OR
-        LOWER(COALESCE(s.city, '')) LIKE ?
+        LOWER(COALESCE(s.presentation_topics_json, '[]')) LIKE ? OR
+        LOWER(COALESCE(s.city, '')) LIKE ? OR
+        LOWER(COALESCE(s.state, '')) LIKE ?
       )`);
-      params.push(like, like, like, like, like);
+      params.push(like, like, like, like, like, like, like);
     }
 
     const whereClause = `WHERE ${conditions.join(' AND ')}`;
@@ -285,14 +303,20 @@ export function registerSpeakerRoutes(router) {
     `).all().map((r) => r.city);
 
     const languagesSet = new Set();
-    db.prepare(`SELECT languages_json FROM speakers WHERE is_public = 1 AND speaker_status = 'ACTIVE' AND soft_deleted_at IS NULL`).all()
-      .forEach((r) => parseJsonSafe(r.languages_json, []).forEach((l) => languagesSet.add(l)));
+    const topicsSet = new Set();
+    db.prepare(`SELECT languages_json, presentation_topics_json, expertise_areas_json FROM speakers WHERE is_public = 1 AND speaker_status = 'ACTIVE' AND soft_deleted_at IS NULL`).all()
+      .forEach((r) => {
+        parseJsonSafe(r.languages_json, []).forEach((l) => { if (l) languagesSet.add(l); });
+        parseJsonSafe(r.presentation_topics_json, []).forEach((t) => { if (t) topicsSet.add(t); });
+        parseJsonSafe(r.expertise_areas_json, []).forEach((t) => { if (t) topicsSet.add(t); });
+      });
 
     sendJson(res, 200, {
       speakers: rows.map((r) => formatSpeaker(r, db, { isAdmin: includeAll })),
       cities,
       states: ALL_INDIA_STATES_AND_UTS,
       languages: [...languagesSet].sort(),
+      topics: [...topicsSet].sort((a, b) => a.localeCompare(b)),
     });
   });
 

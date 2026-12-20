@@ -16,11 +16,10 @@ export async function renderBookingWizard(container, { query, user, refreshAuth 
           </div>
           <h1 style="font-family:var(--font-display);margin:0 0 0.5rem">Sign in required to book</h1>
           <p class="text-muted" style="margin:0 auto 1.5rem;max-width:440px">
-            Only verified users can submit speaker booking requests. Sign in or sign up and we’ll bring you right back to this request form.
+            Only verified users can submit speaker booking requests. Sign in (or switch to Sign Up inside the login screen) and we’ll bring you right back to this request form.
           </p>
           <div class="flex-gap" style="justify-content:center">
             <a href="/auth/login?next=${encodeURIComponent(currentUrl)}" class="btn btn-primary btn-lg" data-link>Sign In</a>
-            <a href="/auth/register?next=${encodeURIComponent(currentUrl)}" class="btn btn-secondary btn-lg" data-link>Sign Up</a>
           </div>
           <p class="text-subtle text-sm mt-2" style="margin-bottom:0">
             Still exploring? <a href="/speakers" class="btn-link" data-link>Browse public speaker profiles</a> without signing in.
@@ -33,6 +32,9 @@ export async function renderBookingWizard(container, { query, user, refreshAuth 
 
   const prefillSpeaker = query.get('speaker') || '';
   const prefillDate = query.get('date') || '';
+  const prefillState = query.get('state') || '';
+  const rawBudget = Number(query.get('budget'));
+  const prefillBudget = Number.isFinite(rawBudget) && rawBudget > 0 ? String(Math.round(rawBudget)) : '';
   const validFormats = ['keynote', 'fireside_chat', 'workshop', 'panel_moderation', 'lecture'];
   const rawFormat = query.get('format') || 'keynote';
   const prefillFormat = validFormats.includes(rawFormat) ? rawFormat : 'keynote';
@@ -52,12 +54,12 @@ export async function renderBookingWizard(container, { query, user, refreshAuth 
     sessionDurationMin: '60',
     format: prefillFormat,
     venueCity: '',
-    venueState: '',
+    venueState: prefillState,
     venueAddress: '',
     country: 'India',
     expectedAudience: '250',
     audienceType: '',
-    budgetAmount: matched?.feeRangeMin ? String(matched.feeRangeMin) : '200000',
+    budgetAmount: prefillBudget || (matched?.feeRangeMin ? String(matched.feeRangeMin) : '200000'),
     language: 'English',
     preferredSpeakerId: matched ? matched.id : '',
     topicPreferences: matched?.categories?.slice(0, 1) || [],

@@ -1285,4 +1285,26 @@ describe('Speaker Booker Node.js API & Workflow', () => {
       config.isGithubDirectOAuthConfigured = prevOn;
     }
   });
+
+  it('filters speakers accurately by topic, Indian state, and fee budget', async () => {
+    const all = await req('/api/speakers');
+    assert.equal(all.status, 200);
+    assert.ok(Array.isArray(all.json.topics) && all.json.topics.length > 0, 'Expected sorted topics list');
+
+    const byTopic = await req('/api/speakers?topic=AI%20Beyond%20the%20Hype');
+    assert.equal(byTopic.status, 200);
+    assert.ok(byTopic.json.speakers.some((s) => s.slug === 'dr-ananya-rao'));
+    assert.equal(byTopic.json.speakers.every((s) =>
+      [...(s.presentationTopics || []), ...(s.expertise || [])].some((t) => t.toLowerCase().includes('ai beyond the hype'))
+    ), true);
+
+    const byCombo = await req('/api/speakers?state=Karnataka&topic=AI&maxFee=200000');
+    assert.equal(byCombo.status, 200);
+    assert.ok(byCombo.json.speakers.some((s) => s.slug === 'dr-ananya-rao'));
+    assert.equal(byCombo.json.speakers.every((s) => s.state === 'Karnataka' && Number(s.feeRangeMin || 0) <= 200000), true);
+
+    const tooLow = await req('/api/speakers?state=Karnataka&topic=AI%20Beyond%20the%20Hype&maxFee=50000');
+    assert.equal(tooLow.status, 200);
+    assert.equal(tooLow.json.speakers.length, 0);
+  });
 });
