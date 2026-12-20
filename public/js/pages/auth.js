@@ -49,8 +49,11 @@ function wireOAuthButtons(container) {
       const provider = btn.dataset.oauth;
       try {
         const providers = await api.get('/api/auth/providers');
-        if (!providers.supabaseConfigured) {
-          showToast(`${provider === 'google' ? 'Google' : 'GitHub'} sign-in requires SUPABASE_URL & SUPABASE_ANON_KEY in .env.`, 'info');
+        const isEnabled = provider === 'github'
+          ? Boolean(providers.githubOAuth || providers.githubDirectOAuth || providers.supabaseConfigured)
+          : Boolean(providers.googleOAuth || providers.supabaseConfigured);
+        if (!isEnabled) {
+          showToast(`${provider === 'google' ? 'Google' : 'GitHub'} sign-in is not configured yet in .env.`, 'info');
           return;
         }
         window.location.href = `/api/auth/oauth/${provider}`;
@@ -217,6 +220,11 @@ async function renderAuthPage(container, ctx, initialTab = 'login') {
     wireMainTabs();
     wirePasswordToggle('login-pw-toggle', 'login-password');
     wireOAuthButtons(container);
+
+    const oauthErr = query?.get('oauth_error');
+    if (oauthErr) {
+      document.getElementById('login-error').innerHTML = `<div class="alert alert-danger">${escapeHtml(oauthErr)}</div>`;
+    }
 
     container.querySelectorAll('[data-demo]').forEach((btn) => {
       btn.addEventListener('click', () => {

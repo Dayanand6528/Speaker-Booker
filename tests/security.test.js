@@ -37,6 +37,9 @@ before(async () => {
   config.isSupabaseConfigured = false;
   config.supabaseUrl = '';
   config.supabaseAnonKey = '';
+  config.isGithubDirectOAuthConfigured = false;
+  config.githubClientId = '';
+  config.githubClientSecret = '';
   resetRateLimits();
   tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-sec-'));
   server = createServer({ dbPath: path.join(tempDir, 'sec.db'), autoSeed: true, quiet: true });

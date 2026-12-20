@@ -1251,4 +1251,38 @@ describe('Speaker Booker Node.js API & Workflow', () => {
     });
     assert.equal(dupRev.status, 409);
   });
+
+  it('initiates direct GitHub OAuth with CSRF state cookie and rejects state mismatch on callback', async () => {
+    const prevId = config.githubClientId;
+    const prevSec = config.githubClientSecret;
+    const prevOn = config.isGithubDirectOAuthConfigured;
+    config.githubClientId = 'test_gh_client_id';
+    config.githubClientSecret = 'test_gh_client_secret';
+    config.isGithubDirectOAuthConfigured = true;
+    try {
+      const prov = await req('/api/auth/providers');
+      assert.equal(prov.json.githubDirectOAuth, true);
+      assert.equal(prov.json.githubOAuth, true);
+
+      const start = await fetch(`${baseUrl}/api/auth/oauth/github`, { redirect: 'manual' });
+      assert.equal(start.status, 302);
+      const loc = start.headers.get('location') || '';
+      assert.match(loc, /^https:\/\/github\.com\/login\/oauth\/authorize\?/);
+      assert.match(loc, /client_id=test_gh_client_id/);
+      const setCookie = start.headers.get('set-cookie') || '';
+      assert.match(setCookie, /sb_oauth_state=/);
+      assert.match(setCookie, /HttpOnly/i);
+
+      const badCb = await fetch(`${baseUrl}/api/auth/oauth/github/callback?code=fakecode&state=wrongstate`, {
+        redirect: 'manual',
+        headers: { Cookie: 'sb_oauth_state=expectedstate' },
+      });
+      assert.equal(badCb.status, 302);
+      assert.match(badCb.headers.get('location') || '', /oauth_error=/);
+    } finally {
+      config.githubClientId = prevId;
+      config.githubClientSecret = prevSec;
+      config.isGithubDirectOAuthConfigured = prevOn;
+    }
+  });
 });

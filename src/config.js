@@ -59,6 +59,8 @@ const redisCloudUserKey = (process.env.REDIS_CLOUD_USER_KEY || '').trim();
 const dataEncryptionKeyHex = (process.env.DATA_ENCRYPTION_KEY || '').trim();
 const dataEncryptionKeyId = (process.env.DATA_ENCRYPTION_KEY_ID || 'k1').trim();
 const smtpHost = process.env.SMTP_HOST || 'smtp-relay.brevo.com';
+const githubClientId = (process.env.GITHUB_CLIENT_ID || '').trim();
+const githubClientSecret = (process.env.GITHUB_CLIENT_SECRET || '').trim();
 const smtpPort = Number(process.env.SMTP_PORT || 587);
 const smtpUser = (process.env.SMTP_USER || '').trim();
 const smtpPass = (process.env.SMTP_PASS || '').replace(/\s+/g, '');
@@ -145,6 +147,9 @@ export const config = {
   smtpPass,
   smtpFrom,
   isEmailConfigured: Boolean(smtpHost && smtpUser && smtpPass),
+  githubClientId,
+  githubClientSecret,
+  isGithubDirectOAuthConfigured: Boolean(githubClientId && githubClientSecret),
   autoSeed: (!isProduction && process.env.AUTO_SEED !== 'false') || process.env.VERCEL_AUTO_SEED === 'true',
   disableRateLimit: process.env.DISABLE_RATE_LIMIT === 'true',
   policyVersion: '2026-01',

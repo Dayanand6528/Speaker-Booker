@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { getDb, runInTransaction, nowIso } from '../db/database.js';
 import { hashPassword, slugify, verifyJwt, verifyPassword, signJwt, uuid } from '../utils/crypto.js';
-import { AppError, sendJson, readJsonBody, serializeCookie, getClientIp } from '../utils/http.js';
+import { AppError, sendJson, readJsonBody, serializeCookie, parseCookies, getClientIp } from '../utils/http.js';
 import { optionalIndianState, optionalPhoneE164, optionalPositiveNumber, requireEmail, requireString, optionalString } from '../utils/validators.js';
 import {
   assertStrongPassword,
@@ -42,6 +42,25 @@ function clearAuthCookie() {
   });
 }
 
+const OAUTH_STATE_COOKIE = 'sb_oauth_state';
+
+function clearOAuthStateCookie() {
+  return serializeCookie(OAUTH_STATE_COOKIE, '', {
+    httpOnly: true,
+    sameSite: 'Lax',
+    maxAge: 0,
+    secure: config.isProduction,
+  });
+}
+
+function redirectWithAuthError(res, msg) {
+  res.writeHead(302, {
+    Location: `/auth/login?oauth_error=${encodeURIComponent(msg)}`,
+    'Set-Cookie': clearOAuthStateCookie(),
+  });
+  res.end();
+}
+
 export function registerAuthRoutes(router) {
   // Public auth provider discovery (never fakes OAuth when unconfigured)
   router.get('/api/auth/providers', async (_req, res) => {
@@ -51,29 +70,179 @@ export function registerAuthRoutes(router) {
       otpDeliveryMode: config.isEmailConfigured ? 'email' : 'sandbox_server_log',
       redisBacked: config.isRedisConfigured,
       googleOAuth: config.isSupabaseConfigured,
-      githubOAuth: config.isSupabaseConfigured,
+      githubOAuth: config.isGithubDirectOAuthConfigured || config.isSupabaseConfigured,
+      githubDirectOAuth: config.isGithubDirectOAuthConfigured,
       supabaseConfigured: config.isSupabaseConfigured,
     });
   });
 
-  // Google / GitHub OAuth initiation through Supabase Auth
+  // Google / GitHub OAuth initiation
   router.get('/api/auth/oauth/:provider', async (req, res, { params }) => {
     const provider = String(params.provider || '').toLowerCase();
     if (!['google', 'github'].includes(provider)) {
       throw new AppError(400, 'Unsupported OAuth provider');
     }
+
+    // Direct GitHub OAuth 2.0 (CSRF state cookie + server-side code exchange)
+    if (provider === 'github' && config.isGithubDirectOAuthConfigured) {
+      const db = getDb();
+      const ip = getClientIp(req);
+      checkRateLimit(`oauth:github:${ip}`, { max: 20, windowMs: 10 * 60_000, db, ip, path: '/api/auth/oauth/github' });
+      const state = crypto.randomBytes(32).toString('hex');
+      const redirectUri = `${config.appUrl.replace(/\/$/, '')}/api/auth/oauth/github/callback`;
+      const stateCookie = serializeCookie(OAUTH_STATE_COOKIE, state, {
+        httpOnly: true,
+        sameSite: 'Lax',
+        maxAge: 300,
+        secure: config.isProduction,
+      });
+      const authUrl = `https://github.com/login/oauth/authorize?client_id=${encodeURIComponent(config.githubClientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&scope=${encodeURIComponent('read:user user:email')}&state=${encodeURIComponent(state)}`;
+      res.writeHead(302, { Location: authUrl, 'Set-Cookie': stateCookie });
+      res.end();
+      return;
+    }
+
     if (!config.isSupabaseConfigured) {
       sendJson(res, 501, {
-        error: `${provider === 'google' ? 'Google' : 'GitHub'} OAuth requires SUPABASE_URL and SUPABASE_ANON_KEY in .env.`,
+        error: `${provider === 'google' ? 'Google' : 'GitHub'} OAuth requires configuration in .env.`,
         configured: false,
         provider,
       });
       return;
     }
-    const redirectTo = `${config.appUrl}/auth/login`;
+    const redirectTo = `${config.appUrl.replace(/\/$/, '')}/auth/login`;
     const authUrl = `${config.supabaseUrl.replace(/\/$/, '')}/auth/v1/authorize?provider=${provider}&redirect_to=${encodeURIComponent(redirectTo)}`;
     res.writeHead(302, { Location: authUrl });
     res.end();
+  });
+
+  // Direct GitHub OAuth 2.0 callback (verifies CSRF state, requires verified email, NEVER grants Admin!)
+  router.get('/api/auth/oauth/github/callback', async (req, res, { query }) => {
+    if (!config.isGithubDirectOAuthConfigured) {
+      redirectWithAuthError(res, 'GitHub OAuth is not configured on this server.');
+      return;
+    }
+    const db = getDb();
+    const ip = getClientIp(req);
+    checkRateLimit(`oauth:github:cb:${ip}`, { max: 20, windowMs: 10 * 60_000, db, ip, path: '/api/auth/oauth/github/callback' });
+
+    if (query.get('error')) {
+      redirectWithAuthError(res, 'GitHub sign-in was cancelled or denied.');
+      return;
+    }
+    const code = query.get('code') || '';
+    const state = query.get('state') || '';
+    const cookies = parseCookies(req.headers.cookie);
+    const savedState = cookies[OAUTH_STATE_COOKIE] || '';
+
+    const a = Buffer.from(state, 'utf8');
+    const b = Buffer.from(savedState, 'utf8');
+    if (!code || !state || !savedState || a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      logSecurityEvent(db, { eventType: 'OAUTH_STATE_MISMATCH', severity: 'HIGH', ipAddress: ip, path: '/api/auth/oauth/github/callback' });
+      redirectWithAuthError(res, 'GitHub sign-in security check failed (invalid state). Please try again.');
+      return;
+    }
+
+    try {
+      const redirectUri = `${config.appUrl.replace(/\/$/, '')}/api/auth/oauth/github/callback`;
+      const tokenRes = await fetch('https://github.com/login/oauth/access_token', {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          'User-Agent': 'Speaker-Booker',
+        },
+        body: JSON.stringify({
+          client_id: config.githubClientId,
+          client_secret: config.githubClientSecret,
+          code,
+          redirect_uri: redirectUri,
+        }),
+      });
+      const tokenJson = await tokenRes.json().catch(() => ({}));
+      const accessToken = tokenJson.access_token;
+      if (!accessToken) {
+        redirectWithAuthError(res, 'Could not complete GitHub authorization. Check callback URL and try again.');
+        return;
+      }
+
+      const ghHeaders = {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'Speaker-Booker',
+      };
+      const [userRes, emailsRes] = await Promise.all([
+        fetch('https://api.github.com/user', { headers: ghHeaders }),
+        fetch('https://api.github.com/user/emails', { headers: ghHeaders }),
+      ]);
+      if (!userRes.ok) {
+        redirectWithAuthError(res, 'Failed to fetch GitHub profile.');
+        return;
+      }
+      const ghUser = await userRes.json();
+      const ghEmails = emailsRes.ok ? await emailsRes.json() : [];
+      const primaryVerified = Array.isArray(ghEmails)
+        ? ghEmails.find((e) => e.primary && e.verified) || ghEmails.find((e) => e.verified)
+        : null;
+      const email = String(primaryVerified?.email || '').trim().toLowerCase();
+      if (!email) {
+        redirectWithAuthError(res, 'Your GitHub account must have a verified email address to sign in.');
+        return;
+      }
+
+      const fullName = String(ghUser.name || ghUser.login || 'GitHub User').trim().slice(0, 120);
+      const avatarUrl = typeof ghUser.avatar_url === 'string' && ghUser.avatar_url.startsWith('https://')
+        ? ghUser.avatar_url.slice(0, 500)
+        : null;
+
+      let existing = db.prepare('SELECT id, user_status, avatar_url FROM profiles WHERE email = ?').get(email);
+      let userId;
+      const now = nowIso();
+
+      if (existing) {
+        const roles = db.prepare('SELECT role FROM user_roles WHERE profile_id = ? AND is_active = 1').all(existing.id).map((r) => r.role);
+        // SECURITY RULE: Never allow OAuth sign-in into Admin accounts (require password + MFA)
+        if (roles.includes(ROLES.SUPER_ADMIN)) {
+          logSecurityEvent(db, { eventType: 'OAUTH_ADMIN_LOGIN_BLOCKED', severity: 'HIGH', ipAddress: ip, userId: existing.id, email, path: '/api/auth/oauth/github/callback' });
+          redirectWithAuthError(res, 'Admin accounts must sign in using email, password, and MFA.');
+          return;
+        }
+        if (existing.user_status !== 'ACTIVE') {
+          redirectWithAuthError(res, `Account status is ${existing.user_status.replace(/_/g, ' ').toLowerCase()}.`);
+          return;
+        }
+        userId = existing.id;
+        db.prepare('UPDATE profiles SET is_email_verified = 1, avatar_url = COALESCE(avatar_url, ?), last_login_at = ?, updated_at = ? WHERE id = ?')
+          .run(avatarUrl, now, now, userId);
+      } else {
+        userId = uuid();
+        runInTransaction((tx) => {
+          tx.prepare(`
+            INSERT INTO profiles (
+              id, email, password_hash, full_name, avatar_url,
+              user_status, is_email_verified, email_verified_at, last_login_at, created_at, updated_at
+            ) VALUES (?, ?, NULL, ?, ?, 'ACTIVE', 1, ?, ?, ?, ?)
+          `).run(userId, email, fullName, avatarUrl, now, now, now, now);
+          tx.prepare(`
+            INSERT INTO user_roles (id, profile_id, role, is_active, assigned_at)
+            VALUES (?, ?, ?, 1, ?)
+          `).run(uuid(), userId, ROLES.CUSTOMER, now);
+        });
+      }
+
+      const user = loadUserProfile(userId);
+      const token = signJwt({ sub: user.id, email: user.email, roles: user.roles, ver: user.tokenVersion });
+      logSecurityEvent(db, { eventType: 'OAUTH_GITHUB_LOGIN', severity: 'LOW', ipAddress: ip, userId: user.id, email: user.email, path: '/api/auth/oauth/github/callback' });
+
+      res.writeHead(302, {
+        Location: '/my-bookings',
+        'Set-Cookie': [authCookie(token), clearOAuthStateCookie()],
+      });
+      res.end();
+    } catch (err) {
+      logSecurityEvent(db, { eventType: 'OAUTH_GITHUB_ERROR', severity: 'MEDIUM', ipAddress: ip, path: '/api/auth/oauth/github/callback', details: { error: err.message } });
+      redirectWithAuthError(res, 'GitHub sign-in failed. Please try again.');
+    }
   });
 
   // Public signup profile photo upload (rate-limited, magic-byte verified PNG/JPEG/WebP, max 2 MB)
