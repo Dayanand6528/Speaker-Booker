@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <title>Speaker Booker — Curated Speaker Booking Platform</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-  <link rel="stylesheet" href="/styles.css?v=6.0" />
+  <link rel="stylesheet" href="/styles.css?v=6.1" />
 </head>
 
 <body>
@@ -24,20 +24,29 @@
       <div class="header-left">
         <button type="button" class="hamburger-btn hamburger-merged" id="hamburger-btn" aria-label="Open navigation menu"
           aria-expanded="false" title="Menu">
-          <span class="ham-lines" aria-hidden="true">
-            <span></span>
-            <span></span>
-            <span></span>
-          </span>
-          <span class="ham-divider" aria-hidden="true"></span>
-          <span class="ham-speaker-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"
-              stroke-linecap="round" stroke-linejoin="round">
-              <rect x="9" y="2" width="6" height="12" rx="3" />
-              <path d="M5 10a7 7 0 0 0 14 0" />
-              <path d="M12 17v4M8 21h8" />
-            </svg>
-          </span>
+          <svg class="ham-merged-svg" viewBox="0 0 44 44" width="44" height="44" aria-hidden="true">
+            <defs>
+              <linearGradient id="ham-mic-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" class="ham-grad-a" />
+                <stop offset="55%" class="ham-grad-m" />
+                <stop offset="100%" class="ham-grad-b" />
+              </linearGradient>
+            </defs>
+            <!-- Top bar -->
+            <rect x="8.8" y="9.0" width="26.4" height="3.8" rx="1.9" class="ham-bar" />
+            <!-- Middle bar (slightly thicker, peeking cleanly on both sides of the mic badge) -->
+            <rect x="7.4" y="19.1" width="29.4" height="5.8" rx="2.9" class="ham-bar" />
+            <!-- Bottom bar -->
+            <rect x="8.8" y="31.2" width="26.4" height="3.8" rx="1.9" class="ham-bar" />
+            <!-- Circular golden microphone badge on the right side of the middle bar -->
+            <circle cx="28.4" cy="22" r="7.0" fill="url(#ham-mic-grad)" class="ham-mic-circle" />
+            <g class="ham-mic-glyph">
+              <rect x="26.6" y="17.5" width="3.6" height="5.4" rx="1.8" />
+              <path d="M24.95 21.15a3.45 3.45 0 0 0 6.9 0" fill="none" stroke-width="1.2" stroke-linecap="round" />
+              <path d="M28.4 24.6v1.65" fill="none" stroke-width="1.2" stroke-linecap="round" />
+              <path d="M26.35 26.3h4.1" fill="none" stroke-width="1.2" stroke-linecap="round" />
+            </g>
+          </svg>
         </button>
 
         <a href="/" class="brand" data-link>

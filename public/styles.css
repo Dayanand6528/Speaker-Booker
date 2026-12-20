@@ -1432,62 +1432,63 @@ table.data-table tr:hover td { background: var(--bg-subtle); }
   background: var(--text);
 }
 
-/* Merged 3-line navbar + speaker microphone emblem control */
+/* Merged squircle 3-line navbar + golden microphone badge button */
 .hamburger-btn.hamburger-merged {
-  flex-direction: row;
-  width: auto;
-  height: 40px;
-  padding: 0 0.55rem 0 0.65rem;
-  gap: 0.48rem;
-  border-radius: 12px;
-  border: 1px solid var(--border-strong);
-  background: var(--bg-elevated);
-  box-shadow: var(--shadow-sm);
-}
-.hamburger-btn.hamburger-merged:hover {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  box-shadow: 0 4px 14px var(--btn-primary-shadow);
-}
-.hamburger-btn.hamburger-merged .ham-lines {
-  display: inline-flex;
-  flex-direction: column;
-  justify-content: center;
-  align-items: center;
-  gap: 4px;
-  width: auto;
-  height: auto;
-  background: transparent;
-}
-.hamburger-btn.hamburger-merged .ham-lines span {
-  display: block;
-  width: 17px;
-  height: 2px;
-  border-radius: 99px;
-  background: var(--text);
-  transition: background 0.15s ease;
-}
-.hamburger-btn.hamburger-merged .ham-divider {
-  display: block;
-  width: 1px;
-  height: 20px;
-  border-radius: 1px;
-  background: var(--border-strong);
-}
-.hamburger-btn.hamburger-merged .ham-speaker-icon {
-  display: grid;
+  display: inline-grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 8px;
-  background: var(--brand-mark-bg);
-  color: var(--brand-mark-ink);
+  width: 46px;
+  height: 46px;
+  padding: 0;
+  border-radius: 13px;
+  border: 1.8px solid #facc15;
+  background: linear-gradient(180deg, #fffffa 0%, #fffbe6 100%);
+  box-shadow: 0 0 0 1px rgba(250, 204, 21, 0.2), 0 4px 14px rgba(245, 158, 11, 0.26);
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease, border-color 0.18s ease;
   flex-shrink: 0;
 }
-.hamburger-btn.hamburger-merged .ham-speaker-icon svg {
-  width: 15px;
-  height: 15px;
+.hamburger-btn.hamburger-merged:hover {
+  transform: translateY(-1px) scale(1.03);
+  border-color: #eab308;
+  background: linear-gradient(180deg, #ffffff 0%, #fff7cc 100%);
+  box-shadow: 0 0 0 3px rgba(250, 204, 21, 0.28), 0 6px 20px rgba(245, 158, 11, 0.36);
+}
+.hamburger-btn.hamburger-merged:active {
+  transform: scale(0.96);
+}
+.hamburger-btn.hamburger-merged .ham-merged-svg {
+  width: 40px;
+  height: 40px;
   display: block;
+}
+.hamburger-btn.hamburger-merged .ham-bar {
+  fill: #14151c;
+  transition: fill 0.16s ease;
+}
+.hamburger-btn.hamburger-merged .ham-grad-a { stop-color: #ffe84d; }
+.hamburger-btn.hamburger-merged .ham-grad-m { stop-color: #fbbf24; }
+.hamburger-btn.hamburger-merged .ham-grad-b { stop-color: #f59e0b; }
+.hamburger-btn.hamburger-merged .ham-mic-circle {
+  stroke: rgba(255, 255, 255, 0.65);
+  stroke-width: 0.6;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.25));
+}
+.hamburger-btn.hamburger-merged .ham-mic-glyph rect { fill: #14151c; }
+.hamburger-btn.hamburger-merged .ham-mic-glyph path { stroke: #14151c; }
+
+[data-theme="dark"] .hamburger-btn.hamburger-merged {
+  border-color: #fbbf24;
+  background: linear-gradient(180deg, #24242d 0%, #17171d 100%);
+  box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.22), 0 4px 16px rgba(245, 158, 11, 0.28);
+}
+[data-theme="dark"] .hamburger-btn.hamburger-merged:hover {
+  border-color: #fde047;
+  background: linear-gradient(180deg, #2c2c36 0%, #1c1c24 100%);
+  box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.24), 0 6px 22px rgba(245, 158, 11, 0.42);
+}
+[data-theme="dark"] .hamburger-btn.hamburger-merged .ham-bar { fill: #f5f5f7; }
+[data-theme="dark"] .hamburger-btn.hamburger-merged .ham-mic-circle {
+  stroke: rgba(255, 250, 210, 0.55);
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.55));
 }
 
 /* Left slide-out drawer */
@@ -1982,8 +1983,8 @@ body.scroll-locked {
   .brand-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .brand-mark { width: 32px; height: 32px; border-radius: 9px; flex-shrink: 0; }
   .hamburger-btn, .icon-btn, .cmd-trigger { width: 36px; height: 36px; padding: 0; justify-content: center; flex-shrink: 0; }
-  .hamburger-btn.hamburger-merged { width: auto; height: 36px; padding: 0 0.42rem 0 0.55rem; gap: 0.4rem; }
-  .hamburger-btn.hamburger-merged .ham-speaker-icon { width: 24px; height: 24px; border-radius: 7px; }
+  .hamburger-btn.hamburger-merged { width: 42px; height: 42px; border-radius: 12px; }
+  .hamburger-btn.hamburger-merged .ham-merged-svg { width: 36px; height: 36px; }
   .auth-controls .btn-sm { padding: 0.36rem 0.6rem; font-size: 0.79rem; }
   .main-nav { order: 3; width: 100%; overflow-x: auto; padding-bottom: 0.25rem; }
   .cmd-trigger-label, .cmd-trigger kbd, .user-pill, .user-menu-label { display: none; }
@@ -2008,7 +2009,8 @@ body.scroll-locked {
 @media (max-width: 480px) {
   .brand { font-size: 0.96rem; }
   .hamburger-btn, .icon-btn { width: 34px; height: 34px; }
-  .hamburger-btn.hamburger-merged { width: auto; height: 36px; padding: 0 0.42rem 0 0.52rem; gap: 0.36rem; }
+  .hamburger-btn.hamburger-merged { width: 40px; height: 40px; border-radius: 11px; }
+  .hamburger-btn.hamburger-merged .ham-merged-svg { width: 34px; height: 34px; }
   .auth-controls .btn-sm { padding: 0.38rem 0.72rem; font-size: 0.82rem; }
   .oauth-grid, .wizard-kv-grid { grid-template-columns: 1fr; }
   .footer-cta-row .btn { flex: 1 1 140px; }
