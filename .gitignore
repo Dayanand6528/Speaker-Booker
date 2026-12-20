@@ -1,0 +1,31 @@
+# Dependencies & legacy build cache
+node_modules/
+.next/
+.kilo/
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# SQLite database & persisted local dev secrets
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/.jwt-secret
+data/.encryption-key
+
+# Local external credential notes (never commit secrets!)
+SMTP/
+Apis External/
+
+# Runtime uploads
+public/uploads/
+
+# Logs
+*.log
+npm-debug.log*
+
+# OS & editor
+.DS_Store
+Thumbs.db

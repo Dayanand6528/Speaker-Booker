@@ -1,0 +1,182 @@
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { config } from './config.js';
+import { getDb, closeDb } from './db/database.js';
+import { seedDatabase } from './db/seed.js';
+import { AppError, createRouter, getClientIp, sendHtml, sendJson, serveStaticFile } from './utils/http.js';
+import { assertSameOriginIfCookieAuth, checkRateLimit } from './utils/security.js';
+import { registerAuthRoutes } from './routes/auth.js';
+import { registerSpeakerRoutes } from './routes/speakers.js';
+import { registerAvailabilityRoutes } from './routes/availability.js';
+import { registerBookingRoutes } from './routes/bookings.js';
+import { registerPaymentRoutes } from './routes/payments.js';
+import { registerWebhookRoutes } from './routes/webhooks.js';
+import { registerNotificationRoutes } from './routes/notifications.js';
+import { registerDashboardRoutes } from './routes/dashboard.js';
+import { registerSupportRoutes } from './routes/support.js';
+import { registerAdminRoutes } from './routes/admin.js';
+
+export function buildRouter() {
+  const router = createRouter();
+  registerAdminRoutes(router);
+  registerAuthRoutes(router);
+  registerSpeakerRoutes(router);
+  registerAvailabilityRoutes(router);
+  registerBookingRoutes(router);
+  registerPaymentRoutes(router);
+  registerWebhookRoutes(router);
+  registerNotificationRoutes(router);
+  registerDashboardRoutes(router);
+  registerSupportRoutes(router);
+  return router;
+}
+
+export function createServer({ dbPath = config.dbPath, autoSeed = config.autoSeed, quiet = false } = {}) {
+  getDb(dbPath);
+  if (autoSeed) {
+    const seedRes = seedDatabase({ force: false });
+    if (seedRes.seeded && !quiet) {
+      console.log(`[db] Seeded sample data (${seedRes.speakers} speakers, ${seedRes.bookings} bookings)`);
+    }
+  }
+
+  const router = buildRouter();
+  const indexHtmlPath = path.join(config.publicDir, 'index.html');
+
+  const server = http.createServer(async (req, res) => {
+    const start = Date.now();
+    const method = req.method || 'GET';
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+    } catch {
+      sendJson(res, 400, { error: 'Bad request URL' });
+      return;
+    }
+
+    let pathname;
+    try {
+      pathname = decodeURIComponent(parsedUrl.pathname);
+    } catch {
+      sendJson(res, 400, { error: 'Malformed URL encoding' });
+      return;
+    }
+
+    try {
+      // 1. API Routes
+      if (pathname.startsWith('/api/')) {
+        const ip = getClientIp(req);
+        if (pathname !== '/api/health') {
+          checkRateLimit(`api:${ip}`, { max: 240, windowMs: 60_000, db: getDb(), ip, path: pathname });
+          const hasBearerToken = typeof req.headers.authorization === 'string' && req.headers.authorization.startsWith('Bearer ') && req.headers.authorization.length > 7;
+          assertSameOriginIfCookieAuth(req, hasBearerToken);
+        }
+        const match = router.match(method, pathname);
+        if (!match) {
+          sendJson(res, 404, { error: `API endpoint not found: ${method} ${pathname}` });
+          return;
+        }
+        await match.handler(req, res, { params: match.params, query: parsedUrl.searchParams });
+        if (!quiet) {
+          console.log(`[api] ${method} ${pathname} ${res.statusCode} ${Date.now() - start}ms`);
+        }
+        return;
+      }
+
+      // 2. Static files (protect against traversal before serving)
+      if (pathname.includes('\0') || pathname.includes('..')) {
+        sendJson(res, 403, { error: 'Forbidden' });
+        return;
+      }
+
+      if (method !== 'GET' && method !== 'HEAD') {
+        sendJson(res, 405, { error: 'Method not allowed' });
+        return;
+      }
+
+      if (pathname !== '/' && path.extname(pathname)) {
+        const served = serveStaticFile(res, config.publicDir, pathname);
+        if (served) return;
+        sendJson(res, 404, { error: 'Asset not found' });
+        return;
+      }
+
+      // 3. SPA HTML fallback
+      if (!fs.existsSync(indexHtmlPath)) {
+        sendHtml(res, 500, '<h1>Speaker Booker UI missing</h1><p>public/index.html not found.</p>');
+        return;
+      }
+      const html = fs.readFileSync(indexHtmlPath, 'utf8');
+      sendHtml(res, 200, html, { 'Cache-Control': 'no-cache' });
+    } catch (err) {
+      if (err instanceof AppError) {
+        sendJson(res, err.status, {
+          error: err.message,
+          ...(err.details ? { details: err.details } : {}),
+        });
+        return;
+      }
+      if (!quiet) {
+        console.error(`[error] ${method} ${pathname}:`, err);
+      }
+      sendJson(res, 500, { error: 'Internal server error' });
+    }
+  });
+
+  return server;
+}
+
+function listenWithFallback(server, startPort, host, maxAttempts = 5) {
+  return new Promise((resolve, reject) => {
+    let port = startPort;
+    let attempts = 0;
+
+    const onError = (err) => {
+      if (err.code === 'EADDRINUSE' && attempts < maxAttempts && !process.env.PORT) {
+        attempts += 1;
+        console.log(`[server] Port ${port} is in use, trying ${port + 1}...`);
+        port += 1;
+        server.listen(port, host);
+        return;
+      }
+      reject(err);
+    };
+
+    server.on('error', onError);
+    server.listen(port, host, () => {
+      server.off('error', onError);
+      resolve(port);
+    });
+  });
+}
+
+const isDirectRun =
+  process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isDirectRun) {
+  const server = createServer();
+  listenWithFallback(server, config.port, config.host)
+    .then((activePort) => {
+      console.log(`Speaker Booker (Node.js ${process.version}) listening on http://${config.host}:${activePort}`);
+      console.log(`Database: ${config.dbPath}`);
+      console.log(`Razorpay mode: ${config.isRazorpayLive ? 'LIVE' : 'SANDBOX (local HMAC simulation enabled)'}`);
+    })
+    .catch((err) => {
+      console.error('[server] Failed to start:', err);
+      process.exit(1);
+    });
+
+  const shutdown = () => {
+    console.log('\n[server] Shutting down gracefully...');
+    server.close(() => {
+      closeDb();
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(1), 5000).unref();
+  };
+
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+}

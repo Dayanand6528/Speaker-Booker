@@ -1,0 +1,762 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================
+// CURATED SPEAKER BOOKING PLATFORM — 23 tables
+// The platform owner / Super Admin is the sole decision-maker.
+// Customers explore speakers and submit requests; they can never
+// independently book, reserve, allocate or confirm a speaker.
+// ============================================================
+
+enum Role {
+  SUPER_ADMIN
+  CUSTOMER
+  SPEAKER
+}
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+  PENDING_VERIFICATION
+}
+
+enum VerificationStatus {
+  UNVERIFIED
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum SpeakerStatus {
+  DRAFT
+  PENDING_REVIEW
+  ACTIVE
+  SUSPENDED
+  REJECTED
+}
+
+enum SpeakerCategoryEnum {
+  BUSINESS_LEADERSHIP
+  TECHNOLOGY_AND_AI
+  SCIENCE_AND_MEDICINE
+  EDUCATION_AND_LEARNING
+  LEADERSHIP_AND_MANAGEMENT
+  CREATIVE_AND_ART
+  HEALTH_AND_WELLNESS
+  SOCIAL_CORPORATE_RESPONSIBILITY
+  MOTIVATION_AND_INSPIRATION
+  POLICY_AND_GOVERNANCE
+  MUSIC_AND_PERFORMANCE
+  OTHER
+}
+
+enum BookingStatus {
+  SUBMITTED
+  UNDER_REVIEW
+  ADDITIONAL_INFORMATION_REQUIRED
+  SPEAKER_AVAILABILITY_CHECKING
+  SPEAKER_IDENTIFIED
+  PAYMENT_REQUESTED
+  PAYMENT_PENDING
+  PAYMENT_VERIFIED
+  BOOKING_CONFIRMED
+  BOOKING_COMPLETED
+  BOOKING_CANCELLED
+  REJECTED
+  REFUND_REQUESTED
+  REFUNDED
+}
+
+enum AllocationStatus {
+  PROPOSED
+  CONFIRMED
+  DECLINED
+  CANCELLED
+}
+
+enum RequestSource {
+  WEBSITE
+  EMAIL
+  EVENT_PARTNER
+  ADMIN
+}
+
+enum PaymentMethod {
+  UPI
+  CARD
+  NETBANKING
+  WALLET
+  EMI
+  OTHER
+}
+
+enum PaymentStatus {
+  CREATED
+  AUTHENTICATED
+  CAPTURED
+  FAILED
+  REFUNDED
+  PARTIALLY_REFUNDED
+  EXPIRED
+  NEEDS_REVIEW
+}
+
+enum TransactionStatus {
+  INITIATED
+  SUCCESS
+  FAILED
+  CANCELLED
+  REFUNDED
+  PENDING
+}
+
+enum InvoiceStatus {
+  DRAFT
+  ISSUED
+  PAID
+  VOID
+  OVERDUE
+}
+
+enum RefundStatus {
+  REQUESTED
+  APPROVED
+  PROCESSED
+  REJECTED
+  FAILED
+}
+
+enum TicketStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
+
+enum TicketPriority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+
+enum ConsentType {
+  TERMS_ACCEPTANCE
+  PRIVACY_ACCEPTANCE
+  COOKIES
+  MARKETING
+  DATA_PROCESSING_ADDITIONAL
+}
+
+enum NotificationChannel {
+  EMAIL
+  SMS
+  IN_APP
+  PUSH
+}
+
+enum NotificationType {
+  BOOKING_SUBMITTED
+  BOOKING_UNDER_REVIEW
+  BOOKING_QUESTION
+  BOOKING_ALLOCATION_PROPOSED
+  BOOKING_CONFIRMED
+  PAYMENT_REQUESTED
+  PAYMENT_RECEIVED
+  PAYMENT_FAILED
+  REFUND_ISSUED
+  INVOICE_ISSUED
+  TESTIMONIAL_REQUEST
+  GENERAL
+}
+
+// ------------------------------------------------------------
+// 1. profiles — one row per account (customer / speaker / admin)
+// ------------------------------------------------------------
+model Profile {
+  speaker          Speaker?
+  id               String    @id @default(uuid()) @db.Uuid
+  supabaseUserId   String?   @unique @db.Uuid
+  email            String    @unique @db.VarChar(320)
+  passwordHash     String?   // hashed only (bcrypt/argon2) — never plaintext
+
+  fullName         String
+  phone            String?
+  avatarUrl        String?
+
+  // Contact/profile details — private by default, never exposed via public APIs
+  businessName     String?
+  companyName      String?
+  jobTitle         String?
+  organization     String?
+  bio              String?
+  timezone         String    @default("Asia/Kolkata")
+
+  // Speaker-side presentation fields
+  headline         String?
+  tagline          String?
+  websiteUrl       String?
+  linkedinUrl      String?
+  twitterUrl       String?
+  youtubeUrl       String?
+  instagramUrl     String?
+
+  isEmailVerified  Boolean   @default(false)
+  isPhoneVerified  Boolean   @default(false)
+  emailVerifiedAt  DateTime?
+  phoneVerifiedAt  DateTime?
+
+  userStatus       UserStatus @default(ACTIVE)
+  lastLoginAt      DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  roles            UserRole[]
+  bookingRequests  BookingRequest[]
+  allocations      BookingSpeakerAllocation[]
+  profileId        String      @db.Uuid
+  notifications    Notification[]
+  supportTickets   SupportTicket[]
+  consents         ConsentRecord[]
+
+  @@map("profiles")
+}
+
+// ------------------------------------------------------------
+// 2. user_roles — RBAC assignments
+// ------------------------------------------------------------
+model UserRole {
+  id            String    @id @default(uuid()) @db.Uuid
+  profileId     String    @db.Uuid
+  profile       Profile   @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  role          Role      @default(CUSTOMER)
+  isActive      Boolean   @default(true)
+  assignedById  String?
+  assignedAt    DateTime  @default(now())
+  revokedAt     DateTime?
+
+  @@unique([profileId, role])
+  @@index([profileId])
+  @@map("user_roles")
+}
+
+// ------------------------------------------------------------
+// 3. speakers — curated directory entries (admin-authored)
+// ------------------------------------------------------------
+model Speaker {
+  profile          Profile?                  @relation(fields: [profileId], references: [id], onDelete: SetNull)
+  selectedInRequests BookingRequest[]          @relation("SelectedSpeaker")
+  allocations      BookingSpeakerAllocation[]
+  testimonials     Testimonial[]
+  id             String                    @id @default(uuid()) @db.Uuid
+  slug           String                    @unique @db.VarChar(120)
+  profileId      String?   @unique @db.Uuid
+  
+
+  displayName    String
+  headline       String
+  shortBio       String
+  longBio        String?
+
+  categories     SpeakerCategoryEnum[]
+  expertiseAreas String[]
+  languages      String[]
+
+  verifiedBy     VerificationStatus        @default(UNVERIFIED)
+  verifiedAt     DateTime?
+  verificationNote String?
+  verificationEvidenceUrl String?
+
+  photoUrl       String?
+  heroImageUrl   String?
+  videoUrl       String?
+  presentationTopics String    @default("[]")
+  feeRangeMin    Decimal?
+  feeRangeMax    Decimal?
+  currency       String        @default("INR")
+  city           String?
+  country        String        @default("India")
+  travelRequired Boolean        @default(false)
+
+  speakerStatus  SpeakerStatus   @default(DRAFT)
+  isPublic       Boolean         @default(false)
+
+  ratingAverage  Decimal?        @default(0) @db.Decimal(3, 2)
+  ratingCount    Int             @default(0)
+  bookingCount   Int             @default(0)
+
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  categoryRelations SpeakerCategoryRelation[]
+  expertise         SpeakerExpertise[]
+  achievements      SpeakerAchievement[]
+  media             SpeakerMedia[]
+  availability      SpeakerAvailability[]
+
+  @@index([speakerStatus, isPublic])
+  @@index([city])
+  @@map("speakers")
+}
+
+// ------------------------------------------------------------
+// 4. speaker_categories — the 12 curated categories
+// ------------------------------------------------------------
+model SpeakerCategory {
+  id          String   @id @default(uuid()) @db.Uuid
+  code        String   @unique @db.VarChar(64)
+  name        String   @db.VarChar(120)
+  slug        String   @unique @db.VarChar(120)
+  description String?
+  icon        String?
+  sortOrder   Int      @default(0)
+  isActive    Boolean  @default(true)
+
+  speakers    SpeakerCategoryRelation[]
+
+  @@map("speaker_categories")
+}
+
+// ------------------------------------------------------------
+// 5. speaker_category_relations — many-to-many speaker/category
+// ------------------------------------------------------------
+model SpeakerCategoryRelation {
+  id         String          @id @default(uuid()) @db.Uuid
+  speakerId  String          @db.Uuid
+  speaker    Speaker         @relation(fields: [speakerId], references: [id], onDelete: Cascade)
+  categoryId String          @db.Uuid
+  category   SpeakerCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  isPrimary  Boolean         @default(false)
+
+  @@unique([speakerId, categoryId])
+  @@index([categoryId])
+  @@map("speaker_category_relations")
+}
+
+// ------------------------------------------------------------
+// 6. speaker_expertise — granular skills/topics per speaker
+// ------------------------------------------------------------
+model SpeakerExpertise {
+  id               String   @id @default(uuid()) @db.Uuid
+  speakerId        String   @db.Uuid
+  speaker          Speaker  @relation(fields: [speakerId], references: [id], onDelete: Cascade)
+  topic            String   @db.VarChar(160)
+  description      String?
+  yearsOfExperience Int?
+  proficiency      String   @default("intermediate")
+  sortOrder        Int      @default(0)
+
+  @@unique([speakerId, topic])
+  @@index([speakerId])
+  @@map("speaker_expertise")
+}
+
+// ------------------------------------------------------------
+// 7. speaker_achievements — verified awards/publications
+// ------------------------------------------------------------
+model SpeakerAchievement {
+  id          String   @id @default(uuid()) @db.Uuid
+  speakerId   String   @db.Uuid
+  speaker     Speaker  @relation(fields: [speakerId], references: [id], onDelete: Cascade)
+  title       String   @db.VarChar(240)
+  description String?
+  issuer      String?
+  date        DateTime?
+  evidenceUrl String?
+  isVerified  Boolean  @default(false)
+
+  @@index([speakerId])
+  @@map("speaker_achievements")
+}
+
+// ------------------------------------------------------------
+// 8. speaker_media — talk videos, galleries, slides
+// ------------------------------------------------------------
+model SpeakerMedia {
+  id           String   @id @default(uuid()) @db.Uuid
+  speakerId    String   @db.Uuid
+  speaker      Speaker  @relation(fields: [speakerId], references: [id], onDelete: Cascade)
+  kind         String   @default("video")
+  url          String
+  thumbnailUrl String?
+  title        String?
+  durationSec  Int?
+  sortOrder    Int      @default(0)
+
+  @@index([speakerId])
+  @@map("speaker_media")
+}
+
+// ------------------------------------------------------------
+// 9. speaker_availability — admin-managed availability windows
+// ------------------------------------------------------------
+model SpeakerAvailability {
+  id          String   @id @default(uuid()) @db.Uuid
+  speakerId   String   @db.Uuid
+  speaker     Speaker  @relation(fields: [speakerId], references: [id], onDelete: Cascade)
+  date        DateTime
+  startTime   String   @db.VarChar(8)
+  endTime     String   @db.VarChar(8)
+  timezone    String   @default("Asia/Kolkata")
+  isAvailable Boolean  @default(true)
+  note        String?
+
+  @@index([speakerId, date])
+  @@map("speaker_availability")
+}
+
+// ------------------------------------------------------------
+// 10. booking_requests — the customer request (customer-created,
+//     admin-reviewed). The customer can never confirm a booking.
+// ------------------------------------------------------------
+model BookingRequest {
+  id              String    @id @default(uuid()) @db.Uuid
+  reference       String    @unique @db.VarChar(24)
+  customerId      String    @db.Uuid
+  customer        Profile   @relation(fields: [customerId], references: [id], onDelete: Restrict)
+
+  status          BookingStatus  @default(SUBMITTED)
+  previousStatus  BookingStatus?
+  statusChangedAt DateTime       @default(now())
+
+  // Step 2 — event requirements submitted by the customer
+  eventName       String    @db.VarChar(240)
+  eventType       String    @db.VarChar(120)
+  eventDate       DateTime
+  eventStartTime  DateTime?
+  eventEndTime    DateTime?
+  timezone        String    @default("Asia/Kolkata")
+  venueCity       String?
+  venueAddress    String?
+  country         String    @default("India")
+  expectedAudience Int?
+  audienceType    String?
+
+  // Step 2 — preferences
+  budgetAmount    Decimal?
+  currency        String    @default("INR")
+  sessionDurationMin Int?
+  language        String?
+  topicPreferences String   @default("[]")
+  format          String    @default("keynote")
+  notes           String?
+
+  // Step 3 — admin evaluation
+  adminReviewNote String?
+  reviewedBy      String?
+  reviewedAt      DateTime?
+
+  // Step 4 — allocation and final price/terms set by the admin
+  selectedSpeakerId String?          @db.Uuid
+  selectedSpeaker   Speaker?         @relation("SelectedSpeaker", fields: [selectedSpeakerId], references: [id], onDelete: SetNull)
+  allocationStatus  AllocationStatus?
+
+  agreedAmount    Decimal?
+  taxAmount       Decimal      @default(0)
+  discountAmount  Decimal      @default(0)
+  finalAmount     Decimal?
+
+  // Step 5 — payment linkage
+  paymentRequestId String? @unique @db.Uuid
+  paymentRequest   PaymentRequest?
+
+  // Step 6 — confirmation
+  confirmedAt     DateTime?
+  confirmedById   String?
+  confirmationDocumentUrl String?
+  invoiceId String? @unique @db.Uuid
+  invoice   Invoice?
+
+  // Channel
+  contactEmail    String?     @db.VarChar(320)
+  contactPhone    String?
+
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  requirements    BookingRequestRequirement[]
+  allocations     BookingSpeakerAllocation[]
+  statusHistory   BookingStatusHistory[]
+  refundRequests  RefundRequest[]
+
+  @@index([status])
+  @@index([customerId])
+  @@index([eventDate])
+  @@map("booking_requests")
+}
+
+// ------------------------------------------------------------
+// 11. booking_request_requirements — structured requirement blocks
+// ------------------------------------------------------------
+model BookingRequestRequirement {
+  id               String             @id @default(uuid()) @db.Uuid
+  bookingRequestId String             @db.Uuid
+  bookingRequest   BookingRequest     @relation(fields: [bookingRequestId], references: [id], onDelete: Cascade)
+  requirementType  String             @db.VarChar(80)
+  label            String             @db.VarChar(200)
+  value            String?
+  notes            String?
+
+  @@index([bookingRequestId])
+  @@map("booking_request_requirements")
+}
+
+// ------------------------------------------------------------
+// 12. booking_speaker_allocations — admin/speaker allocation records
+// ------------------------------------------------------------
+model BookingSpeakerAllocation {
+  id               String           @id @default(uuid()) @db.Uuid
+  bookingRequestId String           @unique @db.Uuid
+  bookingRequest   BookingRequest   @relation(fields: [bookingRequestId], references: [id], onDelete: Cascade)
+  speakerId        String           @db.Uuid
+  speaker          Speaker          @relation(fields: [speakerId], references: [id], onDelete: Restrict)
+  profileId        String           @db.Uuid
+  profile          Profile          @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  status           AllocationStatus @default(PROPOSED)
+  proposedAt       DateTime         @default(now())
+  respondedAt      DateTime?
+  responseNote     String?
+  feeAmount        Decimal?
+  sessionTerms     String?
+
+  @@index([bookingRequestId])
+  @@index([speakerId])
+  @@index([profileId])
+  @@map("booking_speaker_allocations")
+}
+
+// ------------------------------------------------------------
+// 13. booking_status_history — immutable audit trail of transitions
+// ------------------------------------------------------------
+model BookingStatusHistory {
+  id               String        @id @default(uuid()) @db.Uuid
+  bookingRequestId String        @db.Uuid
+  bookingRequest   BookingRequest @relation(fields: [bookingRequestId], references: [id], onDelete: Cascade)
+  fromStatus       BookingStatus?
+  toStatus         BookingStatus
+  actorRole        Role
+  actorId          String?
+  reason           String?
+  metadata         Json?
+  createdAt        DateTime      @default(now())
+
+  @@index([bookingRequestId])
+  @@map("booking_status_history")
+}
+
+// ------------------------------------------------------------
+// 14. payment_requests — admin-issued payment link
+// ------------------------------------------------------------
+model PaymentRequest {
+  id               String           @id @default(uuid()) @db.Uuid
+  bookingRequestId String           @unique @db.Uuid
+  bookingRequest   BookingRequest   @relation(fields: [bookingRequestId], references: [id], onDelete: Cascade)
+  amount           Decimal
+  currency         String           @default("INR")
+  method           PaymentMethod    @default(UPI)
+  razorpayOrderId  String?          @unique
+  razorpayKeyId    String?
+  status           PaymentStatus    @default(CREATED)
+  invoiceNumber    String           @unique @db.VarChar(40)
+  invoiceUrl       String?
+  expiresAt        DateTime?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  transactions     PaymentTransaction[]
+  
+
+  @@index([bookingRequestId])
+  @@map("payment_requests")
+}
+
+// ------------------------------------------------------------
+// 15. payment_transactions — every gateway event, server-verified
+// ------------------------------------------------------------
+model PaymentTransaction {
+  id               String             @id @default(uuid()) @db.Uuid
+  paymentRequestId String             @db.Uuid
+  paymentRequest   PaymentRequest     @relation(fields: [paymentRequestId], references: [id], onDelete: Cascade)
+  provider         String             @default("razorpay")
+  providerTxnId    String?
+  providerOrderId  String?
+  event            String             @db.VarChar(80)
+  amount           Decimal
+  currency         String             @default("INR")
+  status           TransactionStatus  @default(INITIATED)
+  rawEvent         Json?
+  idempotencyKey   String             @unique
+  verified         Boolean            @default(false)
+  verifiedAt       DateTime?
+  createdAt        DateTime           @default(now())
+
+  @@index([paymentRequestId])
+  @@index([providerTxnId])
+  @@map("payment_transactions")
+}
+
+// ------------------------------------------------------------
+// 16. invoices — issued after payment verification
+// ------------------------------------------------------------
+model Invoice {
+  id               String           @id @default(uuid()) @db.Uuid
+  bookingRequestId String           @unique @db.Uuid
+  bookingRequest   BookingRequest   @relation(fields: [bookingRequestId], references: [id], onDelete: Cascade)
+  number           String           @unique @db.VarChar(40)
+  status           InvoiceStatus    @default(ISSUED)
+  issueDate        DateTime         @default(now())
+  dueDate          DateTime?
+  subtotal         Decimal
+  taxAmount        Decimal          @default(0)
+  discountAmount   Decimal          @default(0)
+  totalAmount      Decimal
+  currency         String           @default("INR")
+  pdfUrl           String?
+  metadata         Json?
+
+  @@index([bookingRequestId])
+  @@map("invoices")
+}
+
+// ------------------------------------------------------------
+// 17. refund_requests — admin-approved refunds only
+// ------------------------------------------------------------
+model RefundRequest {
+  id               String         @id @default(uuid()) @db.Uuid
+  bookingRequestId String         @db.Uuid
+  bookingRequest   BookingRequest @relation(fields: [bookingRequestId], references: [id], onDelete: Cascade)
+  amount           Decimal
+  currency         String         @default("INR")
+  reason           String
+  requestedById    String?
+  approvedById     String?
+  approvedAt       DateTime?
+  status           RefundStatus   @default(REQUESTED)
+  providerRefundId String?
+  processedAt      DateTime?
+
+  @@index([bookingRequestId])
+  @@map("refund_requests")
+}
+
+// ------------------------------------------------------------
+// 18. notifications
+// ------------------------------------------------------------
+model Notification {
+  id               String              @id @default(uuid()) @db.Uuid
+  profileId        String              @db.Uuid
+  profile          Profile            @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  bookingRequestId String?             @db.Uuid
+  type             NotificationType    @default(GENERAL)
+  channel          NotificationChannel @default(IN_APP)
+  title            String              @db.VarChar(240)
+  body             String
+  readAt           DateTime?
+  sentAt           DateTime?
+  metadata         Json?
+
+  @@index([profileId])
+  @@index([bookingRequestId])
+  @@map("notifications")
+}
+
+// ------------------------------------------------------------
+// 19. support_tickets
+// ------------------------------------------------------------
+model SupportTicket {
+  id               String         @id @default(uuid()) @db.Uuid
+  profileId        String?        @db.Uuid
+  profile          Profile?       @relation(fields: [profileId], references: [id], onDelete: SetNull)
+  bookingRequestId String?        @db.Uuid
+  subject          String         @db.VarChar(240)
+  description      String
+  status           TicketStatus   @default(OPEN)
+  priority         TicketPriority @default(NORMAL)
+  assignedTo       String?
+  createdAt        DateTime       @default(now())
+  resolvedAt       DateTime?
+
+  @@index([status])
+  @@map("support_tickets")
+}
+
+// ------------------------------------------------------------
+// 20. testimonials — only with explicit speaker/customer consent
+// ------------------------------------------------------------
+model Testimonial {
+  id               String     @id @default(uuid()) @db.Uuid
+  speakerId        String?    @db.Uuid
+  speaker          Speaker?   @relation(fields: [speakerId], references: [id], onDelete: SetNull)
+  bookingRequestId String?
+  customerName     String     @db.VarChar(120)
+  rating           Int
+  body             String
+  isPublished      Boolean    @default(false)
+  approvedById     String?
+  createdAt        DateTime   @default(now())
+
+  @@index([isPublished])
+  @@map("testimonials")
+}
+
+// ------------------------------------------------------------
+// 21. admin_activity_logs — admin action audit trail
+// ------------------------------------------------------------
+model AdminActivityLog {
+  id          String    @id @default(uuid()) @db.Uuid
+  actorId     String?
+  actorRole   Role?
+  action      String    @db.VarChar(120)
+  resource    String    @db.VarChar(120)
+  resourceId  String?
+  before      Json?
+  after       Json?
+  ipAddress   String?
+  userAgent   String?
+  createdAt   DateTime  @default(now())
+
+  @@index([actorId])
+  @@index([resource])
+  @@map("admin_activity_logs")
+}
+
+// ------------------------------------------------------------
+// 22. platform_settings — global configuration (never exposed raw)
+// ------------------------------------------------------------
+model PlatformSetting {
+  id          String   @id @default(uuid()) @db.Uuid
+  key         String   @unique @db.VarChar(120)
+  value       Json
+  description String?
+  updatedById String?
+  updatedAt   DateTime @updatedAt
+
+  @@map("platform_settings")
+}
+
+// ------------------------------------------------------------
+// 23. consent_records — DPDP Act 2023 / IT Act 2000 lawful basis
+// ------------------------------------------------------------
+model ConsentRecord {
+  id               String        @id @default(uuid()) @db.Uuid
+  profileId        String?       @db.Uuid
+  profile          Profile?      @relation(fields: [profileId], references: [id], onDelete: SetNull)
+  bookingRequestId String?       @db.Uuid
+  type             ConsentType
+  granted          Boolean
+  policyVersion    String        @db.VarChar(40)
+  ipAddress        String?
+  userAgent        String?
+  createdAt        DateTime      @default(now())
+
+  @@index([profileId])
+  @@index([bookingRequestId])
+  @@map("consent_records")
+}

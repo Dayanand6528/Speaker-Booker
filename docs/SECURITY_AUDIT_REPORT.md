@@ -1,0 +1,67 @@
+# Speaker Booker — Comprehensive Security Audit & Remediation Report (v4.3)
+
+**Audit Date:** 2026-12-19  
+**Scope:** Local pure Node.js full-stack application (`src/`, `public/`, `tests/`, `supabase/migrations/`, `.env.example`)  
+**Files Inspected:** 56+ project files (`39` JavaScript files under `src/`, `public/js/`, and `tests/`, `1` stylesheet, `1` HTML shell, `1` SQL migration, `1` Prisma reference schema, config/env/docs)  
+**Test Environment:** Isolated ephemeral-port HTTP server with temporary SQLite database (`npm test` → `12/12` passing in `2.65s`).  
+**Important Disclaimer:** No system can guarantee 100% security. Automated testing covered the Node.js API and SQLite runtime; external integrations (`Supabase`, `Redis`, `Razorpay Live`, `SMTP`) and live PostgreSQL RLS execution require verification in staging once configured.
+
+---
+
+## Executive Summary
+
+| Severity | Found | Fixed & Retested | Fixed (Pending Live Env Verification) | Remaining / Manual |
+| --- | --- | --- | --- | --- |
+| **Critical** | 0 | 0 | 0 | 0 |
+| **High** | 6 | 5 | 1 (`SB-01` Supabase SQL RLS) | 0 |
+| **Medium** | 6 | 6 | 0 | 0 |
+| **Low** | 2 | 1 | 0 | 1 (`SB-14` leftover `.next/` dir + demo creds note) |
+
+---
+
+## Vulnerability Register (CVSS v3.1)
+
+| ID | Finding | CVSS / Severity | Affected Component | Root Cause & Impact | Remediation Implemented | Status |
+| --- | --- | --- | --- | --- | --- | --- |
+| **SB-01** | Supabase RLS privileged column tampering, audit-log mutation & missing table policies | **7.8 (High)** | `supabase/migrations/001_initial_schema_and_rls.sql` | `profiles_update_own` lacked `WITH CHECK` and column protections; `admin_activity_logs`/`security_events` allowed `UPDATE`/`DELETE`; `speakers` base table lacked explicit `REVOKE`; 9 RLS tables lacked explicit policies; `bookings_insert_customer` didn't restrict financial/confirmation columns. | Added `SET search_path = public, pg_temp`, `REVOKE ALL` + `GRANT` scoping on `SECURITY DEFINER` helpers, `BEFORE UPDATE` trigger `trg_protect_profile_privileged_cols`, `WITH CHECK` constraints, `REVOKE ALL ON public.speakers FROM anon, authenticated`, append-only audit/security log policies, and explicit policies on all 28 tables. | **Fixed (Pending live PostgreSQL execution once Supabase is provisioned)** |
+| **SB-02** | `X-Forwarded-For` IP spoofing bypasses rate limits | **7.5 (High)** | `src/utils/http.js` | `getClientIp()` blindly trusted the first `X-Forwarded-For` header even without a trusted reverse proxy. | Added `TRUST_PROXY` flag (default `false`), `net.isIP()` validation, and IPv4-mapped IPv6 normalization. Verified forged `X-Forwarded-For` cannot bypass `429` registration limit. | **Fixed and retested** |
+| **SB-03** | Incomplete SSRF URL validation | **7.5 (High)** | `src/utils/security.js` | Only blocked 5 literal hosts; missed RFC1918 (`10/8`, `172.16/12`, `192.168/16`), CGNAT (`100.64/10`), link-local/metadata, IPv6 private/link-local, IPv4-mapped IPv6, hex/decimal IPs, `.local`/`.internal`, and embedded URL credentials. | Added CIDR/IPv6/numeric/credential blocking using `node:net`. Retested against `169.254.169.254`, `10.0.0.1`, `192.168.1.10`, `172.16.0.5`, `0x7f000001`, `internal-db.local`. | **Fixed and retested** |
+| **SB-04** | Predictable fallback JWT & Razorpay webhook secrets | **7.4 (High)** | `src/config.js` | Fallback JWT secret used `sha256(ROOT_DIR + '-dev-jwt')`, and production only warned if weak/missing. Webhook/key secrets defaulted to hardcoded strings in production. | Fail-closed `throw new Error` in `NODE_ENV=production` for weak/missing `JWT_SECRET` (<32 chars) or live Razorpay without `RAZORPAY_WEBHOOK_SECRET`; CSPRNG `crypto.randomBytes(48)` fallback in dev/test; default `JWT_EXPIRES_SECONDS` lowered from 7 days to 24 hours. | **Fixed and retested** (code path verified; prod env vars required at deploy) |
+| **SB-05** | Stateless JWTs lacked server-side revocation | **7.1 (High)** | `src/utils/crypto.js`, `src/middleware/auth.js`, `src/routes/auth.js`, `src/db/database.js` | Logout only cleared cookie; password reset, admin suspension, and compromise left old JWTs usable until expiry. | Added `jti` + `ver` claims, `revoked_tokens` SQLite table for single-session logout revocation, `token_version` column incremented on password reset/change, account suspension, and new `POST /api/auth/sessions/revoke-all` (with password re-auth). | **Fixed and retested** |
+| **SB-06** | MFA secret overwrite & TOTP replay window | **7.1 (High)** | `src/routes/auth.js`, `src/utils/security.js`, `src/db/database.js` | `POST /api/auth/mfa/setup` overwrote active `mfa_secret` without re-auth; TOTP codes could be replayed within ±30s. | Staged pending secrets in `mfa_pending_secret`; blocked overwriting active MFA without password + current TOTP; recorded `mfa_last_step` to block code replay. Added `POST /api/auth/change-password` enforcing 12-char min for Admin + MFA when enabled. | **Fixed and retested** |
+| **SB-07** | Webhook state regression, missing amount check & early payment link | **6.5 (Medium)** | `src/routes/webhooks.js`, `src/routes/payments.js` | Out-of-order `payment.failed` could regress `CAPTURED` to `FAILED`; `payment.captured` didn't verify `entity.amount`; payment request didn't mandate allocated speaker; refunds didn't cap at payment amount. | Added `AND status != 'CAPTURED'` guard, paise amount verification with `CRITICAL` security alert on mismatch, mandatory `selected_speaker_id` before payment request, and refund cap check. | **Fixed and retested** |
+| **SB-08** | CSRF exemption bypass on malformed `Authorization` & `Sec-Fetch-Site` | **6.5 (Medium)** | `src/server.js`, `src/utils/security.js` | Any truthy `Authorization` header bypassed CSRF origin check; omitted `Origin` didn't inspect `Sec-Fetch-Site: cross-site`. | Restricted CSRF exemption strictly to `Bearer <token>` prefix and rejected `Sec-Fetch-Site: cross-site`. | **Fixed and retested** |
+| **SB-09** | Weak email/password validation & missing international E.164 phone selector | **6.1 (Medium)** | `src/utils/validators.js`, `src/utils/phone.js`, `public/js/phone.js`, `public/js/pages/auth.js`, `booking-wizard.js`, `my-bookings.js` | Simple regex allowed `user..name@gmail.com`; passwords allowed 6-char common strings; no country-flag/dial-code/E.164 validation. | Added RFC 5321-aligned Unicode-safe email validator, common-password blocklist + complexity enforcement (8+ users, 12+ privileged accounts), Confirm Password field, and searchable 32-country flag phone picker defaulting to India `🇮🇳 +91` (10-digit mobile) storing normalized E.164 numbers. | **Fixed and retested** |
+| **SB-10** | Missing rate limits on search, bookings (account), payments, uploads & tickets | **5.8 (Medium)** | `src/routes/bookings.js`, `payments.js`, `speakers.js`, `admin.js`, `support.js` | Several endpoints relied only on global IP limit (`240/min`). | Added endpoint- and account-specific sliding-window rate limits on `POST /api/bookings`, `GET /api/speakers?search=`, `POST /api/payments/order`, `POST /api/payments/verify`, `POST /api/admin/upload`, and `POST /api/tickets`. | **Fixed and retested** |
+| **SB-11** | Calendar rollover dates, `NaN` pagination, `BOOKING_CANCELLED` refund, ticket IDOR & availability note exposure | **5.5 (Medium)** | `src/utils/validators.js`, `src/routes/bookings.js`, `support.js`, `availability.js` | `'2027-02-31'` accepted; `?page=abc` yielded `NaN`; cancelled bookings allowed refund request; tickets accepted foreign `bookingRequestId`; public availability exposed `UNAVAILABLE` notes. | Added strict calendar-date verification, `Number.isFinite` pagination guards, `BOOKING_CANCELLED` rejection, ticket booking ownership check, testimonial speaker check, and public availability filtering hiding `UNAVAILABLE` & notes. | **Fixed and retested** |
+| **SB-12** | Static file symlink escape & missing sandbox CSP on `/uploads/*` | **5.4 (Medium)** | `src/utils/http.js` | `serveStaticFile` checked `path.resolve` without `fs.realpathSync`; `/uploads/*` lacked `CSP: sandbox`. | Added `fs.realpathSync` containment verification and `Content-Security-Policy: sandbox; default-src 'none'` on `/uploads/*`. | **Fixed and retested** |
+| **SB-13** | Left navbar drawer scrolled background page instead of itself | **3.7 (Low — UX)** | `public/js/ui.js`, `public/styles.css` | Open drawers/modals didn't lock `html`/`body` scrolling or apply `overscroll-behavior: contain`. | Added ref-counted `scroll-locked` class on `html`/`body`, `100dvh` panel height, `min-height: 0`, and `overscroll-behavior: contain` on `.drawer-body`. | **Fixed (static verified; manual browser scroll check recommended)** |
+| **SB-14** | Stale `.next/` directory & local demo accounts | **Info / Low** | `.next/`, `src/db/seed.js` | Leftover build cache from prior Next.js setup; seeded demo credentials exist only when `NODE_ENV !== 'production'`. | Kept untouched to avoid unintended deletion; recommend deleting `.next/` manually before deployment. Auto-seeding is strictly disabled when `NODE_ENV=production`. | **Not fixed (cleanup recommendation)** |
+
+---
+
+## Five-Round Independent Security Review
+
+1. **Round 1 — Authentication & Account Security:** Tested unconfigured OAuth honesty (`501`), role-injection registration (`role: 'SUPER_ADMIN'` → `CUSTOMER`), brute-force lockout (`423`), password reset replay blocking, pre-reset JWT revocation (`401`), OTP cooldown/single-use, TOTP MFA overwrite protection (`401`), TOTP replay rejection (`401`), strict email rejection, weak/common password rejection, E.164 phone normalization, and single-session logout JWT revocation (`401`). **PASS.**
+2. **Round 2 — Admin Authorization & Privilege Escalation:** Verified private speaker contact/pricing isolation, `403` on Admin endpoints for customers, `UNAUTHORIZED_ADMIN_ACCESS_ATTEMPT` security logging, booking IDOR denial, and optional `ADMIN_IP_ALLOWLIST` enforcement inside `requireRole`. **PASS.**
+3. **Round 3 — Database, RLS & API Security:** Verified `nosniff`, `SAMEORIGIN`, strict CSP, CSRF rejection (cross-origin cookie, bogus non-Bearer `Authorization`, `Sec-Fetch-Site: cross-site`), expanded SSRF filtering, calendar rollover rejection, SQLi parameterized safety, path traversal (`403`), and `X-Forwarded-For` spoof resistance. **PASS.**
+4. **Round 4 — Payment, Booking & Business-Logic Security:** Verified duplicate booking block (`409`), mandatory speaker allocation before payment link (`400`), double-booking conflict block (`409`), forged webhook HMAC rejection (`401`), captured amount mismatch rejection (`400`), out-of-order `payment.failed` non-regression (`CAPTURED` preserved), refund cap (`400`), and invoice voiding on refund. **PASS.**
+5. **Round 5 — Full Penetration & Regression Testing:** Verified ticket foreign-booking IDOR block (`403`), availability private-note isolation, emergency `revoke-all` session kill (`401`), mandatory login for bookings (`401`), validated PNG magic-byte upload (`400` on spoofed bytes / `201` on valid PNG), FAQ edit & visibility controls, controlled speaker updates, and account deactivation. **PASS.**
+
+---
+
+## Additional Improvements Delivered
+- **Admin Protection:** `ADMIN_IP_ALLOWLIST`, `POST /api/auth/change-password` (12-char min for Admin + MFA step-up), `POST /api/auth/sessions/revoke-all`, and security event logging for unauthorized admin attempts.
+- **UI/UX:** Theme-matched scrollbars (`v4.1`), streamlined left drawer without `"Navigation"` heading and with user card pinned at bottom (`v4.2`), live session status indicator moved inside top-right user icon dropdown (`v4.2`), navbar scroll lock (`v4.3`), debounced speaker directory search (`150ms`), and searchable international country-flag phone inputs (`v4.3`).
+- **Admin Name:** Updated to **Shruti Srivastava** in both `src/db/seed.js` and the live database.
+
+---
+
+## Not Tested / Required Manual Configuration Before Production
+1. **Supabase / PostgreSQL (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`)**: Run `supabase/migrations/001_initial_schema_and_rls.sql` on a real PostgreSQL instance and verify RLS policies directly with `anon` and `authenticated` JWTs. Configure Google & GitHub OAuth redirect URLs and PKCE in the Supabase dashboard.
+2. **Redis (`REDIS_URL`)**: Currently rate limits and OTP tokens run in-memory/SQLite for single-node local runtime; switch `checkRateLimit` and OTP storage to Redis (`INCR`/`PEXPIRE`) before horizontal scaling.
+3. **Razorpay Live (`RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`)**: Currently running in HMAC-verified `SANDBOX` mode. Test live webhooks in Razorpay Test Mode before accepting real funds.
+4. **SMTP Email Provider (`SMTP_HOST`)**: Wire transactional email dispatch for verification OTPs, password resets, and security alerts.
+5. **Production Secrets & Proxy**: Set `NODE_ENV=production`, a 64+ char random `JWT_SECRET`, `AUTO_SEED=false`, HTTPS TLS termination, `TRUST_PROXY=true` *only* behind a trusted reverse proxy, and optionally `ADMIN_IP_ALLOWLIST`.
+6. **Visual Browser Pass**: Chrome DevTools remote debugging was disabled locally, so automated headless visual/mobile viewport checks were **not executed**; manually inspect the drawer scroll lock, phone flag dropdown, and Dark/Light themes at `http://127.0.0.1:3000`.
+7. **Legal Review & Cleanup**: Have legal documents reviewed by Indian counsel (DPDP Act 2023, IT Act 2000), and remove the unused leftover `.next/` directory before deploying.
