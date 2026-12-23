@@ -62,7 +62,6 @@ export async function renderMyBookings(container, { user, query, navigate, refre
             ${hasSpeakerProfile ? `<a href="/speakers/${encodeURIComponent(user.speaker.slug || user.speaker.id)}" class="btn btn-secondary btn-sm" data-link>Public Calendar →</a>` : ''}
             <button type="button" class="btn btn-secondary btn-sm" id="mb-ticket-btn">Support Ticket</button>
             ${!isSpeaker ? `<a href="/request" class="btn btn-primary btn-sm" data-link>+ New Request</a>` : ''}
-            <button type="button" class="icon-btn" id="dash-theme-toggle" title="${document.documentElement.getAttribute('data-theme') === 'dark' ? 'Switch to Lemon Light theme' : 'Switch to Dark theme'}" aria-label="${document.documentElement.getAttribute('data-theme') === 'dark' ? 'Switch to Lemon Light theme' : 'Switch to Dark theme'}">${document.documentElement.getAttribute('data-theme') === 'dark' ? icons.sun : icons.moon}</button>
           </div>
         </div>
 
@@ -78,7 +77,6 @@ export async function renderMyBookings(container, { user, query, navigate, refre
       </div>
     `;
 
-    document.getElementById('dash-theme-toggle')?.addEventListener('click', () => toggleTheme?.());
     document.getElementById('mb-tabs').addEventListener('click', (e) => {
       const btn = e.target.closest('[data-tab]');
       if (!btn) return;
@@ -212,7 +210,6 @@ export async function renderMyBookings(container, { user, query, navigate, refre
                   ? `<div class="card mb-2" style="padding:1rem">
                       <div class="flex-between mb-1">
                         <strong style="font-size:0.94rem">Pay via Razorpay (UPI, Cards, Net Banking)</strong>
-                        <span class="badge badge-success">LIVE</span>
                       </div>
                       <p class="text-subtle text-sm" style="margin:0 0 0.75rem">Encrypted checkout verified server-side via HMAC-SHA256 signature &amp; webhook before Admin confirmation.</p>
                       <button type="button" class="btn btn-primary" style="width:100%" id="rzp-live-btn">Pay ${formatCurrency(order.amountRupees, order.currency)} with Razorpay</button>
@@ -236,7 +233,6 @@ export async function renderMyBookings(container, { user, query, navigate, refre
                   <input id="utr-input" class="input" type="text" inputmode="numeric" pattern="\\d{12}" minlength="12" maxlength="12" required placeholder="Exactly 12 digits (e.g. 412345678901)" value="${escapeHtml(order.utrReference || '')}" style="flex:1" />
                   <button type="submit" class="btn btn-primary btn-sm" id="utr-submit-btn">Submit UTR</button>
                 </div>
-                <div class="text-subtle" style="font-size:0.73rem;margin-top:0.25rem">Digits only — standard NPCI UPI UTR/RRN is strictly 12 digits long.</div>
                 ${order.utrReference ? `<div class="text-subtle text-sm mt-1">Submitted UTR: <code>${escapeHtml(order.utrReference)}</code> (awaiting Admin verification)</div>` : ''}
               </form>
 
@@ -878,12 +874,9 @@ export async function renderMyBookings(container, { user, query, navigate, refre
               !user.roles.includes('SUPER_ADMIN')
                 ? `
             <div class="card" style="border-color:var(--danger-soft)">
-              <h3 style="margin:0 0 0.35rem;color:var(--danger)">Account Controls</h3>
-              <p class="text-sm text-muted">Your ID is permanently preserved. Only <strong>you</strong> can delete your account; Admins can only activate or deactivate it.</p>
-              <div class="flex-gap mt-2" style="flex-wrap:wrap">
-                <button type="button" class="btn btn-secondary btn-sm" id="prof-deactivate">Deactivate Account</button>
-                <button type="button" class="btn btn-danger btn-sm" id="prof-delete-btn">Delete My Account</button>
-              </div>
+              <h3 style="margin:0 0 0.35rem;color:var(--danger)">Delete Account</h3>
+              <p class="text-sm text-muted">Your ID is permanently preserved. Only <strong>you</strong> can delete your account using two-step email verification.</p>
+              <button type="button" class="btn btn-danger btn-sm" id="prof-delete-btn">Delete My Account</button>
             </div>
             `
                 : ''
@@ -1037,37 +1030,79 @@ export async function renderMyBookings(container, { user, query, navigate, refre
         ev.currentTarget.reset();
       });
 
-      document.getElementById('prof-deactivate')?.addEventListener('click', async () => {
-        if (!confirm('Deactivate your account? You will be signed out until an Admin reactivates it.')) return;
-        try {
-          await api.post('/api/auth/deactivate', {});
-          api.setAuthToken(null);
-          await refreshAuth();
-          showToast('Account deactivated', 'info');
-          navigate('/');
-        } catch (err) {
-          showToast(err.message, 'error');
-        }
-      });
-
       document.getElementById('prof-delete-btn')?.addEventListener('click', () => {
+        let verifiedPassword = '';
         openModal({
-          title: 'Permanently Delete My Account',
+          title: 'Two-Step Verification — Delete Account',
           bodyHtml: `
-            <form id="del-acct-form">
-              <p class="text-sm text-muted" style="margin-top:0">This action is permanent. Only you can delete your account — Admins cannot delete user IDs. Historical paid invoices (if any) are anonymized per legal requirements.</p>
-              <div class="field"><label for="del-acct-pw">Current Password *</label><input id="del-acct-pw" name="password" type="password" class="input" placeholder="Enter your password (leave blank if OAuth-only)" /></div>
-              <div class="field"><label for="del-acct-confirm">Type <strong>DELETE</strong> to confirm *</label><input id="del-acct-confirm" name="confirmText" class="input" required autocomplete="off" placeholder="DELETE" /></div>
-              <button type="submit" class="btn btn-danger" style="width:100%">Permanently Delete Account</button>
-            </form>
+            <div id="del-step-1">
+              <p class="text-sm text-muted" style="margin-top:0"><strong>Step 1 of 2:</strong> Verify your password to receive a single-use 6-digit code at <strong>${escapeHtml(user.email)}</strong>.</p>
+              <form id="del-otp-req-form">
+                <div class="field"><label for="del-acct-pw">Current Password *</label><input id="del-acct-pw" name="password" type="password" class="input" placeholder="Enter your password (leave blank if OAuth-only)" /></div>
+                <button type="submit" class="btn btn-danger" style="width:100%" id="del-send-otp-btn">Send 6-Digit Verification Code</button>
+              </form>
+            </div>
+            <div id="del-step-2" class="hidden">
+              <p class="text-sm text-muted" style="margin-top:0"><strong>Step 2 of 2:</strong> Enter the 6-digit code emailed to <strong>${escapeHtml(user.email)}</strong> and type <strong>DELETE</strong> to permanently remove your account.</p>
+              <form id="del-acct-form">
+                <div class="field"><label for="del-acct-otp">6-Digit Email Verification Code *</label><input id="del-acct-otp" name="otpCode" class="input" inputmode="numeric" pattern="\\d{6}" minlength="6" maxlength="6" required autocomplete="one-time-code" placeholder="000000" /></div>
+                <div class="field"><label for="del-acct-confirm">Type <strong>DELETE</strong> to confirm *</label><input id="del-acct-confirm" name="confirmText" class="input" required autocomplete="off" placeholder="DELETE" /></div>
+                <div class="flex-gap">
+                  <button type="button" class="btn btn-secondary" id="del-resend-otp-btn" style="flex:0 0 auto">Resend</button>
+                  <button type="submit" class="btn btn-danger" style="flex:1" id="del-confirm-btn">Verify &amp; Delete Account</button>
+                </div>
+              </form>
+            </div>
           `,
-          onMount: (_r, close) => {
-            document.getElementById('del-acct-form').addEventListener('submit', async (ev) => {
+          onMount: (root, close) => {
+            const step1 = root.querySelector('#del-step-1');
+            const step2 = root.querySelector('#del-step-2');
+            const sendOtp = async (pw) => {
+              const res = await api.post('/api/auth/delete/otp', { password: pw });
+              verifiedPassword = pw;
+              step1.classList.add('hidden');
+              step2.classList.remove('hidden');
+              showToast(res.message || 'Verification code sent to your email', 'success');
+              if (res.sandboxOtpPreview) {
+                showToast(`Dev OTP preview: ${res.sandboxOtpPreview}`, 'info');
+              }
+            };
+
+            root.querySelector('#del-otp-req-form').addEventListener('submit', async (ev) => {
               ev.preventDefault();
+              const btn = root.querySelector('#del-send-otp-btn');
+              btn.disabled = true;
+              try {
+                const pw = String(new FormData(ev.currentTarget).get('password') || '');
+                await sendOtp(pw);
+              } catch (err) {
+                showToast(err.message, 'error');
+              } finally {
+                btn.disabled = false;
+              }
+            });
+
+            root.querySelector('#del-resend-otp-btn').addEventListener('click', async () => {
+              const btn = root.querySelector('#del-resend-otp-btn');
+              btn.disabled = true;
+              try {
+                await sendOtp(verifiedPassword);
+              } catch (err) {
+                showToast(err.message, 'error');
+              } finally {
+                btn.disabled = false;
+              }
+            });
+
+            root.querySelector('#del-acct-form').addEventListener('submit', async (ev) => {
+              ev.preventDefault();
+              const btn = root.querySelector('#del-confirm-btn');
+              btn.disabled = true;
               const fd = new FormData(ev.currentTarget);
               try {
                 const res = await api.delete('/api/auth/me', {
-                  password: String(fd.get('password') || ''),
+                  password: verifiedPassword,
+                  otpCode: String(fd.get('otpCode') || '').trim(),
                   confirmText: String(fd.get('confirmText') || '').trim(),
                 });
                 api.setAuthToken(null);
@@ -1077,6 +1112,8 @@ export async function renderMyBookings(container, { user, query, navigate, refre
                 navigate('/');
               } catch (err) {
                 showToast(err.message, 'error');
+              } finally {
+                btn.disabled = false;
               }
             });
           },

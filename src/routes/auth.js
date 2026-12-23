@@ -22,7 +22,7 @@ import {
 import { AUTH_COOKIE_NAME, extractToken, loadUserProfile, requireAuth } from '../middleware/auth.js';
 import { NOTIFICATION_TYPE, ROLES } from '../utils/constants.js';
 import { createNotification, notifyAdmins } from '../utils/workflow.js';
-import { sendPasswordResetEmail } from '../utils/mailer.js';
+import { sendAccountDeleteOtpEmail, sendPasswordResetEmail } from '../utils/mailer.js';
 import { decryptField, encryptField, recordEncryptionMetadata } from '../utils/encryption.js';
 
 function authCookie(token) {
@@ -691,7 +691,69 @@ export function registerAuthRoutes(router) {
     sendJson(res, 200, { success: true, message: 'Account deactivated. Contact Admin to reactivate it anytime.' }, { 'Set-Cookie': clearAuthCookie() });
   });
 
-  // Self account deletion (ONLY the account owner can permanently delete their own ID — Admins cannot!)
+  // Step 1 of 2-step verification for permanent account deletion (sends 6-digit OTP to registered email)
+  router.post('/api/auth/delete/otp', async (req, res) => {
+    const user = requireAuth(req);
+    if (user.roles.includes(ROLES.SUPER_ADMIN)) {
+      throw new AppError(400, 'Admin account cannot be deleted');
+    }
+    const db = getDb();
+    const ip = getClientIp(req);
+    checkRateLimit(`del:otp:ip:${ip}`, { max: 8, windowMs: 10 * 60_000, db, ip, userId: user.id, path: '/api/auth/delete/otp' });
+    checkRateLimit(`del:otp:usr:${user.id}`, { max: 5, windowMs: 10 * 60_000, db, ip, userId: user.id, path: '/api/auth/delete/otp' });
+
+    const body = await readJsonBody(req);
+    const row = db.prepare('SELECT id, email, full_name AS fullName, password_hash FROM profiles WHERE id = ?').get(user.id);
+    if (!row) throw new AppError(404, 'Account not found');
+    if (row.password_hash) {
+      const password = requireString(body.password, 'password', { min: 1, max: 128 });
+      if (!verifyPassword(password, row.password_hash)) {
+        logSecurityEvent(db, { eventType: 'ACCOUNT_DELETE_OTP_AUTH_FAILED', severity: 'MEDIUM', ipAddress: ip, userId: user.id, email: user.email, path: '/api/auth/delete/otp' });
+        throw new AppError(401, 'Current password is incorrect');
+      }
+    }
+
+    const recent = db.prepare(`
+      SELECT created_at FROM otp_tokens WHERE identifier = ? AND purpose = 'account_delete' ORDER BY created_at DESC LIMIT 1
+    `).get(row.email);
+    if (recent && Date.now() - new Date(recent.created_at).getTime() < 30_000) {
+      throw new AppError(429, 'Please wait 30 seconds before requesting another verification code.');
+    }
+
+    const code = generateOtpCode();
+    const now = nowIso();
+    const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
+
+    runInTransaction((tx) => {
+      tx.prepare("UPDATE otp_tokens SET invalidated_at = ? WHERE identifier = ? AND purpose = 'account_delete' AND used_at IS NULL AND invalidated_at IS NULL").run(now, row.email);
+      tx.prepare(`
+        INSERT INTO otp_tokens (id, identifier, purpose, code_hash, expires_at, ip_address, created_at)
+        VALUES (?, ?, 'account_delete', ?, ?, ?, ?)
+      `).run(uuid(), row.email, hashTokenWithSalt(code), expiresAt, ip, now);
+    });
+
+    logSecurityEvent(db, { eventType: 'ACCOUNT_DELETE_OTP_ISSUED', severity: 'MEDIUM', ipAddress: ip, userId: user.id, email: row.email, path: '/api/auth/delete/otp' });
+
+    if (config.isEmailConfigured) {
+      try {
+        await sendAccountDeleteOtpEmail({ to: row.email, fullName: row.fullName, code });
+      } catch (err) {
+        logSecurityEvent(db, { eventType: 'ACCOUNT_DELETE_OTP_EMAIL_FAILED', severity: 'HIGH', ipAddress: ip, userId: user.id, email: row.email, path: '/api/auth/delete/otp', details: { error: err.message } });
+        throw new AppError(502, 'Could not send verification email right now. Please try again shortly.');
+      }
+    }
+
+    sendJson(res, 200, {
+      success: true,
+      emailMode: config.isEmailConfigured ? 'smtp' : 'sandbox',
+      message: config.isEmailConfigured
+        ? `A 6-digit verification code has been sent to ${row.email}.`
+        : 'A 6-digit verification code has been issued (expires in 10 minutes).',
+      ...(!config.isProduction && !config.isEmailConfigured ? { sandboxOtpPreview: code } : {}),
+    });
+  });
+
+  // Self account deletion (Step 2 of 2-step verification — password + email OTP + typing DELETE; Admins cannot delete user IDs!)
   router.delete('/api/auth/me', async (req, res) => {
     const user = requireAuth(req);
     if (user.roles.includes(ROLES.SUPER_ADMIN)) {
@@ -701,16 +763,39 @@ export function registerAuthRoutes(router) {
     if (String(body.confirmText || '').trim().toUpperCase() !== 'DELETE') {
       throw new AppError(400, 'Type DELETE to confirm permanent account deletion');
     }
+    const otpCode = requireString(body.otpCode, 'otpCode', { min: 6, max: 6 });
 
     const db = getDb();
-    const row = db.prepare('SELECT id, password_hash, user_status FROM profiles WHERE id = ?').get(user.id);
+    const ip = getClientIp(req);
+    checkRateLimit(`del:ver:ip:${ip}`, { max: 15, windowMs: 10 * 60_000, db, ip, userId: user.id, path: '/api/auth/me' });
+
+    const row = db.prepare('SELECT id, email, password_hash, user_status FROM profiles WHERE id = ?').get(user.id);
     if (!row) throw new AppError(404, 'Account not found');
     if (row.password_hash) {
       const password = requireString(body.password, 'password', { min: 1, max: 128 });
       if (!verifyPassword(password, row.password_hash)) {
-        logSecurityEvent(db, { eventType: 'ACCOUNT_DELETE_AUTH_FAILED', severity: 'MEDIUM', ipAddress: getClientIp(req), userId: user.id, email: user.email, path: '/api/auth/me' });
+        logSecurityEvent(db, { eventType: 'ACCOUNT_DELETE_AUTH_FAILED', severity: 'MEDIUM', ipAddress: ip, userId: user.id, email: user.email, path: '/api/auth/me' });
         throw new AppError(401, 'Current password is incorrect');
       }
+    }
+
+    const otpRow = db.prepare(`
+      SELECT * FROM otp_tokens
+      WHERE identifier = ? AND purpose = 'account_delete' AND used_at IS NULL AND invalidated_at IS NULL
+      ORDER BY created_at DESC LIMIT 1
+    `).get(row.email);
+    if (!otpRow || new Date(otpRow.expires_at).getTime() <= Date.now()) {
+      throw new AppError(400, 'Verification code is invalid or expired. Request a new code first.');
+    }
+    if (otpRow.attempts >= otpRow.max_attempts) {
+      db.prepare('UPDATE otp_tokens SET invalidated_at = ? WHERE id = ?').run(nowIso(), otpRow.id);
+      logSecurityEvent(db, { eventType: 'ACCOUNT_DELETE_OTP_BRUTE_FORCE', severity: 'HIGH', ipAddress: ip, userId: user.id, email: row.email, path: '/api/auth/me' });
+      throw new AppError(429, 'Maximum verification attempts exceeded. Request a new code.');
+    }
+    if (!verifyTokenWithSalt(otpCode, otpRow.code_hash)) {
+      db.prepare('UPDATE otp_tokens SET attempts = attempts + 1 WHERE id = ?').run(otpRow.id);
+      logSecurityEvent(db, { eventType: 'ACCOUNT_DELETE_OTP_INVALID', severity: 'MEDIUM', ipAddress: ip, userId: user.id, email: row.email, path: '/api/auth/me' });
+      throw new AppError(400, 'Incorrect 6-digit verification code');
     }
 
     const now = nowIso();
@@ -722,6 +807,7 @@ export function registerAuthRoutes(router) {
 
     let mode = 'HARD_DELETED';
     runInTransaction((tx) => {
+      tx.prepare('UPDATE otp_tokens SET used_at = ? WHERE id = ?').run(now, otpRow.id);
       if (bookingCount === 0 && !hasAllocations) {
         if (speakerRow) {
           tx.prepare('UPDATE speakers SET profile_id = NULL, speaker_status = \'INACTIVE\', is_public = 0, updated_at = ? WHERE id = ?').run(now, speakerRow.id);
@@ -754,7 +840,7 @@ export function registerAuthRoutes(router) {
       logSecurityEvent(tx, {
         eventType: 'ACCOUNT_DELETED_BY_OWNER',
         severity: 'MEDIUM',
-        ipAddress: getClientIp(req),
+        ipAddress: ip,
         userId: user.id,
         path: '/api/auth/me',
         details: { mode },

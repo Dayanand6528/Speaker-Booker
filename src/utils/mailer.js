@@ -350,6 +350,50 @@ export async function sendPaymentLinkEmail({
   return sendEmail({ to, subject, text, html });
 }
 
+export async function sendAccountDeleteOtpEmail({ to, fullName, code }) {
+  const subject = 'Confirm permanent account deletion — Speaker Booker';
+  const text = [
+    `Hello ${fullName || 'User'},`,
+    '',
+    'We received a request to permanently delete your Speaker Booker account.',
+    `Your 6-digit verification code (valid for 10 minutes): ${code}`,
+    '',
+    'Do not share this code with anyone. If you did not request account deletion, change your password immediately.',
+    '— Speaker Booker Security Desk',
+  ].join('\n');
+
+  const html = `
+<!doctype html>
+<html>
+  <body style="margin:0;padding:24px;background:#faf9f6;font-family:Segoe UI,Roboto,Arial,sans-serif;color:#18181b;">
+    <table width="100%" cellpadding="0" cellspacing="0" style="max-width:540px;margin:0 auto;background:#ffffff;border:1px solid #e4e1d9;border-radius:14px;overflow:hidden;">
+      <tr>
+        <td style="background:#18181b;padding:20px 26px;color:#ffffff;">
+          <span style="font-size:20px;font-weight:700;">Speaker<span style="color:#f97316;">Booker</span></span>
+          <span style="display:block;font-size:12px;color:#a1a1aa;margin-top:2px;">Account Deletion Verification</span>
+        </td>
+      </tr>
+      <tr>
+        <td style="padding:26px;">
+          <p style="margin:0 0 12px;font-size:15px;">Hello <strong>${escapeHtml(fullName || 'User')}</strong>,</p>
+          <p style="margin:0 0 16px;font-size:14px;color:#52525b;line-height:1.55;">
+            Enter this single-use 6-digit verification code (valid for <strong>10 minutes</strong>) to confirm permanent deletion of your Speaker Booker account.
+          </p>
+          <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:10px;padding:14px;text-align:center;font-family:monospace;font-size:24px;letter-spacing:0.25em;font-weight:700;color:#b91c1c;margin-bottom:18px;">
+            ${escapeHtml(code)}
+          </div>
+          <p style="font-size:12px;color:#71717a;margin:16px 0 0;border-top:1px solid #e4e1d9;padding-top:12px;">
+            If you did not request this, ignore this email and change your password immediately.
+          </p>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`.trim();
+
+  return sendEmail({ to, subject, text, html });
+}
+
 export async function sendPasswordResetEmail({ to, fullName, token }) {
   const baseUrl = config.appUrl.replace(/\/$/, '');
   const resetUrl = `${baseUrl}/auth/login?reset=1&email=${encodeURIComponent(to)}&token=${encodeURIComponent(token)}`;

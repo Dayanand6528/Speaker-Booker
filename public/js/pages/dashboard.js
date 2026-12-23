@@ -169,7 +169,6 @@ export async function renderDashboard(container, { user, navigate, query, toggle
           </div>
           <div class="flex-gap">
             <span class="badge badge-accent">Admin: ${escapeHtml(user.fullName)}</span>
-            <button type="button" class="icon-btn" id="dash-theme-toggle" title="${document.documentElement.getAttribute('data-theme') === 'dark' ? 'Switch to Lemon Light theme' : 'Switch to Dark theme'}" aria-label="${document.documentElement.getAttribute('data-theme') === 'dark' ? 'Switch to Lemon Light theme' : 'Switch to Dark theme'}">${document.documentElement.getAttribute('data-theme') === 'dark' ? icons.sun : icons.moon}</button>
           </div>
         </div>
 
@@ -199,7 +198,6 @@ export async function renderDashboard(container, { user, navigate, query, toggle
       </div>
     `;
 
-    document.getElementById('dash-theme-toggle')?.addEventListener('click', () => toggleTheme?.());
     document.getElementById('admin-tabs').addEventListener('click', (e) => {
       const btn = e.target.closest('[data-tab]');
       if (!btn) return;

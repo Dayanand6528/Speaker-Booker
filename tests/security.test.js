@@ -506,15 +506,25 @@ describe('5-Round Security Audit & Regression Suite', () => {
       const freshTok = relogin.json.token;
 
       // Admin cannot delete themselves either via self-delete
-      const admSelfDel = await call3('/api/auth/me', { method: 'DELETE', token: admTok, body: { password: 'Admin@123', confirmText: 'DELETE' } });
+      const admSelfDel = await call3('/api/auth/me', { method: 'DELETE', token: admTok, body: { password: 'Admin@123', confirmText: 'DELETE', otpCode: '000000' } });
       assert.equal(admSelfDel.status, 400);
 
-      // Owner self-delete requires confirmation + valid password
-      assert.equal((await call3('/api/auth/me', { method: 'DELETE', token: freshTok, body: { password: 'Strong@Password9', confirmText: 'NO' } })).status, 400);
-      assert.equal((await call3('/api/auth/me', { method: 'DELETE', token: freshTok, body: { password: 'WrongPassword1!', confirmText: 'DELETE' } })).status, 401);
+      // Two-step verification required for owner self-delete
+      assert.equal((await call3('/api/auth/me', { method: 'DELETE', token: freshTok, body: { password: 'Strong@Password9', confirmText: 'DELETE' } })).status, 400);
+      assert.equal((await call3('/api/auth/delete/otp', { method: 'POST', token: freshTok, body: { password: 'WrongPassword1!' } })).status, 401);
 
-      // Valid owner self-delete removes account permanently
-      const delOk = await call3('/api/auth/me', { method: 'DELETE', token: freshTok, body: { password: 'Strong@Password9', confirmText: 'DELETE' } });
+      const otpStep = await call3('/api/auth/delete/otp', { method: 'POST', token: freshTok, body: { password: 'Strong@Password9' } });
+      assert.equal(otpStep.status, 200);
+      const delOtp = otpStep.json.sandboxOtpPreview;
+      assert.match(delOtp, /^\d{6}$/);
+
+      // Rejects wrong confirmation text, wrong password, and wrong OTP
+      assert.equal((await call3('/api/auth/me', { method: 'DELETE', token: freshTok, body: { password: 'Strong@Password9', confirmText: 'NO', otpCode: delOtp } })).status, 400);
+      assert.equal((await call3('/api/auth/me', { method: 'DELETE', token: freshTok, body: { password: 'WrongPassword1!', confirmText: 'DELETE', otpCode: delOtp } })).status, 401);
+      assert.equal((await call3('/api/auth/me', { method: 'DELETE', token: freshTok, body: { password: 'Strong@Password9', confirmText: 'DELETE', otpCode: '000000' === delOtp ? '111111' : '000000' } })).status, 400);
+
+      // Valid 2-step owner self-delete removes account permanently
+      const delOk = await call3('/api/auth/me', { method: 'DELETE', token: freshTok, body: { password: 'Strong@Password9', confirmText: 'DELETE', otpCode: delOtp } });
       assert.equal(delOk.status, 200);
       assert.equal(delOk.json.mode, 'HARD_DELETED');
       assert.equal((await call3('/api/auth/me', { token: freshTok })).status, 401);
