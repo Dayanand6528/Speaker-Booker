@@ -11,7 +11,8 @@ import {
   TRANSACTION_STATUS,
 } from '../utils/constants.js';
 import { createNotification, recordStatusHistory } from '../utils/workflow.js';
-import { markPaymentCaptured } from './payments.js';
+import { config } from '../config.js';
+import { markPaymentCaptured, markPaymentReceivedAwaitingUtr } from './payments.js';
 
 export function registerWebhookRoutes(router) {
   router.post('/api/webhooks/razorpay', async (req, res) => {
@@ -74,6 +75,22 @@ export function registerWebhookRoutes(router) {
           });
           throw new AppError(400, 'Webhook payment amount does not match expected booking amount');
         }
+      }
+      // On live Razorpay, record real-time receipt (AUTHENTICATED) and require Admin UTR verification before marking CAPTURED!
+      if (config.isRazorpayLive && paymentRequest.status !== PAYMENT_STATUS.CAPTURED) {
+        runInTransaction((tx) =>
+          markPaymentReceivedAwaitingUtr(tx, {
+            paymentRequest,
+            razorpayOrderId: orderId,
+            razorpayPaymentId: paymentId || `ord_${orderId}`,
+            rawEvent: event,
+            idempotencyKey,
+            actorRole: ROLES.SUPER_ADMIN,
+            actorId: 'razorpay_webhook',
+          })
+        );
+        sendJson(res, 200, { success: true, event: eventType, awaitingUtrVerification: true });
+        return;
       }
       const result = runInTransaction((tx) =>
         markPaymentCaptured(tx, {

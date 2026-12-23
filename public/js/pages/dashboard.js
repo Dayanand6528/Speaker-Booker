@@ -1404,7 +1404,7 @@ export async function renderDashboard(container, { user, navigate, query, toggle
                       <div class="flex-gap" style="flex-wrap:wrap">
                         ${
                           p.status !== 'CAPTURED' && p.status !== 'REFUNDED'
-                            ? `<button type="button" class="btn btn-success btn-sm" data-verify-manual="${escapeHtml(p.id)}" data-utr="${escapeHtml(p.utrReference || '')}" data-ref="${escapeHtml(p.bookingReference)}">Verify Receipt</button>
+                            ? `<button type="button" class="btn btn-success btn-sm" data-verify-manual="${escapeHtml(p.id)}" data-utr="${escapeHtml(p.utrReference || '')}" data-ref="${escapeHtml(p.bookingReference)}" data-booking-id="${escapeHtml(p.bookingRequestId)}" data-customer="${escapeHtml(p.customerName || '')}">Verify Receipt</button>
                                <button type="button" class="btn btn-secondary btn-sm" data-resend-pay="${escapeHtml(p.id)}" data-to="${escapeHtml(p.customerEmail || '')}">Resend Link</button>`
                             : '<span class="text-subtle text-sm">—</span>'
                         }
@@ -1420,11 +1420,25 @@ export async function renderDashboard(container, { user, navigate, query, toggle
         </div>
 
         <div class="card">
-          <h3 style="margin:0 0 0.85rem">Refunds (10% Post-Payment Cancellation Fee Policy)</h3>
+          <h3 style="margin:0 0 0.85rem">Refunds (Default 10% Deduction — Customizable)</h3>
           ${
             refunds.length
-              ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Booking</th><th>Gross Paid</th><th>10% Fee</th><th>Net Refund</th><th>Reason</th><th>Status</th></tr></thead><tbody>${refunds
-                  .map((r) => `<tr><td>${escapeHtml(r.bookingReference)}</td><td>${formatCurrency(r.grossAmount ?? r.amount)}</td><td style="color:var(--danger)">${r.cancellationFee ? `− ${formatCurrency(r.cancellationFee)}` : '₹0'}</td><td><strong>${formatCurrency(r.amount)}</strong></td><td class="text-sm">${escapeHtml(r.reason)}</td><td>${statusBadge(r.status)}</td></tr>`)
+              ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Booking</th><th>Customer</th><th>Gross Paid</th><th>Deduction Fee</th><th>Net Refund</th><th>Reason</th><th>Status</th><th>Action</th></tr></thead><tbody>${refunds
+                  .map((r) => {
+                    const gross = Number(r.grossAmount ?? r.paidAmount ?? r.amount ?? 0);
+                    const defaultDed = r.status === 'PROCESSED' ? Number(r.cancellationFee || 0) : Number(r.cancellationFee ?? Math.round(gross * 0.10 * 100) / 100);
+                    const canRefundNow = ['REQUESTED', 'APPROVED'].includes(r.status);
+                    return `<tr>
+                      <td><strong>${escapeHtml(r.bookingReference)}</strong><div class="text-subtle" style="font-size:0.74rem">${escapeHtml(r.eventName || '')}</div></td>
+                      <td>${escapeHtml(r.customerName || '—')}<div class="text-subtle" style="font-size:0.74rem">${escapeHtml(r.customerEmail || '')}</div></td>
+                      <td>${formatCurrency(gross, r.currency)}</td>
+                      <td style="color:var(--danger)">${defaultDed ? `− ${formatCurrency(defaultDed, r.currency)}` : '₹0'}</td>
+                      <td><strong>${formatCurrency(r.amount, r.currency)}</strong>${r.providerRefundId ? `<div class="text-subtle" style="font-size:0.72rem"><code>${escapeHtml(r.providerRefundId)}</code></div>` : ''}</td>
+                      <td class="text-sm">${escapeHtml(r.reason)}</td>
+                      <td>${statusBadge(r.status)}</td>
+                      <td>${canRefundNow ? `<button type="button" class="btn btn-danger btn-sm" data-proc-refund="${escapeHtml(r.id)}" data-ref="${escapeHtml(r.bookingReference)}" data-customer="${escapeHtml(r.customerName || '')}" data-gross="${escapeHtml(String(gross))}" data-ded="${escapeHtml(String(defaultDed))}" data-rzp-pay="${escapeHtml(r.razorpayPaymentId || '')}" data-reason="${escapeHtml(r.reason || '')}">Refund via Razorpay</button>` : '—'}</td>
+                    </tr>`;
+                  })
                   .join('')}</tbody></table></div>`
               : '<p class="text-subtle text-sm" style="margin:0">No refunds recorded.</p>'
           }
@@ -1445,7 +1459,16 @@ export async function renderDashboard(container, { user, navigate, query, toggle
           <h3 style="margin:0 0 0.85rem">Verified Payment Transactions Ledger</h3>
           ${
             transactions.length
-              ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Txn ID</th><th>Booking</th><th>Event</th><th>Amount</th><th>Status</th><th>Verified</th></tr></thead><tbody>${transactions.map((t) => `<tr><td><code>${escapeHtml(t.providerTxnId || '—')}</code></td><td>${escapeHtml(t.bookingReference)}</td><td>${escapeHtml(t.event)}</td><td>${formatCurrency(t.amount, t.currency)}</td><td>${statusBadge(t.status)}</td><td>${t.verified ? '<span class="badge badge-success">HMAC OK</span>' : '—'}</td></tr>`).join('')}</tbody></table></div>`
+              ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Txn ID</th><th>Customer</th><th>Booking</th><th>Event</th><th>Amount</th><th>Status</th><th>Verified</th></tr></thead><tbody>${transactions.map((t) => {
+                  const badgeHtml = t.verified
+                    ? (t.event === 'refund.processed'
+                      ? '<span class="badge badge-info">Refund Verified</span>'
+                      : t.provider === 'razorpay'
+                        ? '<span class="badge badge-success">Razorpay API</span>'
+                        : '<span class="badge badge-success">HMAC OK</span>')
+                    : '<span class="badge badge-warning">Pending UTR</span>';
+                  return `<tr><td><code>${escapeHtml(t.providerTxnId || '—')}</code></td><td><strong>${escapeHtml(t.customerName || '—')}</strong><div class="text-subtle" style="font-size:0.74rem">${escapeHtml(t.customerEmail || '')}</div></td><td>${escapeHtml(t.bookingReference)}</td><td>${escapeHtml(t.event)}</td><td>${formatCurrency(t.amount, t.currency)}</td><td>${statusBadge(t.status)}</td><td>${badgeHtml}</td></tr>`;
+                }).join('')}</tbody></table></div>`
               : '<p class="text-subtle text-sm" style="margin:0">No transactions yet.</p>'
           }
         </div>
@@ -1464,25 +1487,184 @@ export async function renderDashboard(container, { user, navigate, query, toggle
       body.querySelectorAll('[data-verify-manual]').forEach((btn) => {
         btn.addEventListener('click', async () => {
           const ref = btn.dataset.ref;
-          const existingUtr = btn.dataset.utr;
-          const utr = prompt(`Verify QR / bank credit for ${ref}.\nEnter the exact 12-digit numeric UPI UTR / RRN number:`, existingUtr || '');
-          if (utr === null) return;
-          const cleanUtr = utr.trim();
-          if (!/^\d{12}$/.test(cleanUtr)) {
-            showToast('UTR number must be exactly 12 numeric digits.', 'error');
-            return;
-          }
+          const bookingId = btn.dataset.bookingId;
+          const originalLabel = btn.textContent;
           btn.disabled = true;
+          btn.textContent = 'Checking Razorpay…';
           try {
-            await api.post(`/api/payments/${encodeURIComponent(btn.dataset.verifyManual)}/admin-verify-manual`, {
-              utrReference: cleanUtr,
+            const out = await api.post(`/api/payments/${encodeURIComponent(btn.dataset.verifyManual)}/admin-verify-manual`, {});
+            const rp = out.razorpayPayment || {};
+            showToast(`UTR matched on Razorpay for ${ref}! Payment verified.`, 'success');
+            openModal({
+              title: `Razorpay Receipt Verified — ${ref}`,
+              wide: true,
+              bodyHtml: `
+                <div class="alert alert-success mb-2">
+                  <strong>&#10003; Verified Directly Against Razorpay Account!</strong> Customer UTR <code>${escapeHtml(out.customerUtr || '')}</code> matched a captured payment on Razorpay.
+                </div>
+                <div class="kv-grid mb-2">
+                  <div class="kv-item"><span>Customer</span><strong>${escapeHtml(out.customerName || btn.dataset.customer || '—')}</strong><div class="text-subtle" style="font-size:0.74rem">${escapeHtml(out.customerEmail || '')}</div></div>
+                  <div class="kv-item"><span>Booking / Invoice</span><strong>${escapeHtml(out.bookingReference || ref)}</strong><div class="text-subtle" style="font-size:0.74rem">${escapeHtml(out.invoiceNumber || '')}</div></div>
+                  <div class="kv-item"><span>Razorpay Payment ID</span><code>${escapeHtml(rp.id || out.paymentRequest?.razorpay_payment_id || '—')}</code></div>
+                  <div class="kv-item"><span>Order ID</span><code>${escapeHtml(rp.orderId || out.paymentRequest?.razorpay_order_id || '—')}</code></div>
+                  <div class="kv-item"><span>Customer UTR</span><code>${escapeHtml(out.customerUtr || '—')}</code></div>
+                  <div class="kv-item"><span>Razorpay RRN / UPI Txn</span><code>${escapeHtml(rp.rrn || rp.upiTransactionId || rp.bankTransactionId || out.customerUtr || '—')}</code></div>
+                  <div class="kv-item"><span>Amount Captured</span><strong style="color:var(--success)">${formatCurrency(rp.amountRupees ?? out.paymentRequest?.amount, rp.currency || 'INR')}</strong></div>
+                  <div class="kv-item"><span>Status</span><strong>${escapeHtml(String(rp.status || 'captured').toUpperCase())}</strong></div>
+                  <div class="kv-item"><span>Method</span><strong>${escapeHtml(String(rp.method || 'upi').toUpperCase())}</strong>${rp.vpa ? `<div class="text-subtle" style="font-size:0.74rem">${escapeHtml(rp.vpa)}</div>` : ''}${rp.bank ? `<div class="text-subtle" style="font-size:0.74rem">${escapeHtml(rp.bank)}</div>` : ''}${rp.cardLast4 ? `<div class="text-subtle" style="font-size:0.74rem">${escapeHtml(rp.cardNetwork || 'Card')} •••• ${escapeHtml(rp.cardLast4)}</div>` : ''}</div>
+                  <div class="kv-item"><span>Razorpay Fee / Tax</span><span>${rp.feeRupees !== null && rp.feeRupees !== undefined ? `${formatCurrency(rp.feeRupees)} (Tax: ${formatCurrency(rp.taxRupees || 0)})` : '—'}</span></div>
+                  <div class="kv-item"><span>Paid At</span><span>${rp.createdAt ? escapeHtml(formatDate(rp.createdAt)) : 'Verified now'}</span></div>
+                </div>
+                <div class="flex-between" style="gap:0.75rem;flex-wrap:wrap">
+                  <button type="button" class="btn btn-secondary" id="vr-close-btn">Close</button>
+                  ${bookingId ? `<button type="button" class="btn btn-primary" id="vr-confirm-booking-btn">Confirm Booking &amp; Issue Invoice</button>` : ''}
+                </div>
+              `,
+              onMount: (root, close) => {
+                root.querySelector('#vr-close-btn')?.addEventListener('click', () => { close(); loadTab(); });
+                root.querySelector('#vr-confirm-booking-btn')?.addEventListener('click', async (ev) => {
+                  ev.currentTarget.disabled = true;
+                  try {
+                    await api.post(`/api/bookings/${encodeURIComponent(bookingId)}/confirm`, {});
+                    showToast(`Booking ${ref} confirmed & invoice issued!`, 'success');
+                    close();
+                    loadTab();
+                  } catch (err) {
+                    showToast(err.message, 'error');
+                    ev.currentTarget.disabled = false;
+                  }
+                });
+              },
             });
-            showToast(`Payment verified for ${ref}! Ready to confirm booking.`, 'success');
             loadTab();
           } catch (err) {
-            showToast(err.message, 'error');
+            const d = err.data || {};
+            const orderPays = Array.isArray(d.orderPayments) ? d.orderPayments : [];
+            openModal({
+              title: `Verification Failed — ${ref}`,
+              wide: orderPays.length > 0,
+              bodyHtml: `
+                <div class="alert alert-danger mb-2">
+                  <strong>Payment NOT Captured!</strong><br />
+                  ${escapeHtml(err.message || 'Details did not match your Razorpay account.')}
+                </div>
+                ${d.customerUtr ? `<div class="text-sm mb-2">Customer submitted UTR: <code>${escapeHtml(d.customerUtr)}</code></div>` : ''}
+                ${
+                  orderPays.length
+                    ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Razorpay ID</th><th>Status</th><th>Amount</th><th>Method</th><th>RRN / Txn ID</th></tr></thead><tbody>${orderPays.map((op) => `<tr><td><code>${escapeHtml(op.id || '—')}</code></td><td>${statusBadge(String(op.status || '').toUpperCase())}</td><td>${formatCurrency(op.amountRupees, op.currency)}</td><td>${escapeHtml(op.method || '—')}</td><td><code>${escapeHtml(op.rrn || op.upiTransactionId || op.bankTransactionId || 'none')}</code></td></tr>`).join('')}</tbody></table></div>`
+                    : ''
+                }
+                <div class="flex-between mt-2">
+                  <span class="text-subtle text-sm">Status remains unchanged until a matching captured payment is found.</span>
+                  <button type="button" class="btn btn-secondary btn-sm" id="vr-fail-close">Close</button>
+                </div>
+              `,
+              onMount: (root, close) => {
+                root.querySelector('#vr-fail-close')?.addEventListener('click', close);
+              },
+            });
             btn.disabled = false;
+            btn.textContent = originalLabel;
           }
+        });
+      });
+
+      body.querySelectorAll('[data-proc-refund]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const refundId = btn.dataset.procRefund;
+          const ref = btn.dataset.ref;
+          const customerName = btn.dataset.customer;
+          const gross = Number(btn.dataset.gross || 0);
+          const defaultTenPct = Math.round(gross * 0.10 * 100) / 100;
+          const initialDed = Number.isFinite(Number(btn.dataset.ded)) && Number(btn.dataset.ded) >= 0 ? Number(btn.dataset.ded) : defaultTenPct;
+          const rzpPayId = btn.dataset.rzpPay || '';
+          const origReason = btn.dataset.reason || '';
+
+          openModal({
+            title: `Refund via Razorpay — ${ref}`,
+            bodyHtml: `
+              <form id="rzp-refund-modal-form">
+                <div class="kv-grid mb-2">
+                  <div class="kv-item"><span>Customer</span><strong>${escapeHtml(customerName || '—')}</strong></div>
+                  <div class="kv-item"><span>Gross Paid</span><strong>${formatCurrency(gross)}</strong></div>
+                  <div class="kv-item"><span>Razorpay Payment ID</span><code>${escapeHtml(rzpPayId || 'Not linked')}</code></div>
+                  <div class="kv-item"><span>Default 10% Fee</span><strong>${formatCurrency(defaultTenPct)}</strong></div>
+                </div>
+                ${
+                  !rzpPayId.startsWith('pay_')
+                    ? `<div class="alert alert-warning text-sm mb-2">No live Razorpay payment ID (<code>pay_...</code>) is linked yet. Live Razorpay refunds require a verified Razorpay payment ID.</div>`
+                    : ''
+                }
+                <div class="field">
+                  <label for="rf-ded-input">Deduction Amount (INR) — Customizable (default 10%)</label>
+                  <input id="rf-ded-input" name="deductionAmount" type="number" min="0" max="${escapeHtml(String(gross))}" step="any" class="input" required value="${escapeHtml(String(initialDed))}" />
+                  <div class="chip-row mt-1">
+                    <button type="button" class="chip" data-rf-pct="0">0% (₹0)</button>
+                    <button type="button" class="chip active" data-rf-pct="10">10% Default (${escapeHtml(formatCurrency(defaultTenPct))})</button>
+                    <button type="button" class="chip" data-rf-pct="15">15%</button>
+                    <button type="button" class="chip" data-rf-pct="20">20%</button>
+                  </div>
+                </div>
+                <div class="card mb-2" style="padding:0.85rem;background:var(--accent-soft);border-color:transparent">
+                  <div class="flex-between">
+                    <span class="text-sm" style="font-weight:600">Net Refund to Customer</span>
+                    <strong id="rf-net-preview" style="font-size:1.2rem;color:var(--accent)">${formatCurrency(Math.max(0, gross - initialDed))}</strong>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="rf-reason-input">Refund Reason / Note *</label>
+                  <input id="rf-reason-input" name="reason" class="input" required minlength="4" value="${escapeHtml(origReason)}" />
+                </div>
+                <button type="submit" class="btn btn-danger" style="width:100%" id="rf-submit-btn">Refund ${formatCurrency(Math.max(0, gross - initialDed))} via Razorpay</button>
+              </form>
+            `,
+            onMount: (root, close) => {
+              const dedInput = root.querySelector('#rf-ded-input');
+              const netPreview = root.querySelector('#rf-net-preview');
+              const submitBtn = root.querySelector('#rf-submit-btn');
+
+              const updatePreview = () => {
+                const ded = Number(dedInput.value);
+                const validDed = Number.isFinite(ded) ? Math.min(gross, Math.max(0, ded)) : 0;
+                const net = Math.max(0, Math.round((gross - validDed) * 100) / 100);
+                netPreview.textContent = formatCurrency(net);
+                submitBtn.textContent = net > 0 ? `Refund ${formatCurrency(net)} via Razorpay` : 'Close with Full Deduction (₹0 Refund)';
+              };
+
+              dedInput.addEventListener('input', () => {
+                root.querySelectorAll('[data-rf-pct]').forEach((c) => c.classList.remove('active'));
+                updatePreview();
+              });
+              root.querySelectorAll('[data-rf-pct]').forEach((chip) => {
+                chip.addEventListener('click', () => {
+                  const pct = Number(chip.dataset.rfPct);
+                  dedInput.value = String(Math.round(gross * (pct / 100) * 100) / 100);
+                  root.querySelectorAll('[data-rf-pct]').forEach((c) => c.classList.toggle('active', c === chip));
+                  updatePreview();
+                });
+              });
+
+              root.querySelector('#rzp-refund-modal-form').addEventListener('submit', async (ev) => {
+                ev.preventDefault();
+                submitBtn.disabled = true;
+                submitBtn.textContent = 'Processing Razorpay Refund…';
+                const fd = new FormData(ev.currentTarget);
+                try {
+                  const out = await api.post(`/api/payments/refunds/${encodeURIComponent(refundId)}/process`, {
+                    deductionAmount: Number(fd.get('deductionAmount')),
+                    reason: String(fd.get('reason') || '').trim(),
+                  });
+                  close();
+                  showToast(`Refund processed (${out.refund?.provider_refund_id || 'OK'}) — Net ${formatCurrency(out.breakdown?.netAmount)}!`, 'success');
+                  loadTab();
+                } catch (err) {
+                  showToast(err.message, 'error');
+                  submitBtn.disabled = false;
+                  updatePreview();
+                }
+              });
+            },
+          });
         });
       });
 
@@ -1732,12 +1914,18 @@ export async function renderDashboard(container, { user, navigate, query, toggle
           ['PAYMENT_VERIFIED', 'BOOKING_CONFIRMED', 'BOOKING_COMPLETED', 'REFUND_REQUESTED'].includes(b.status) && b.paymentRequest
             ? `
           <div class="modal-section">
-            <h4 style="margin:0 0 0.4rem">Issue Refund (10% Post-Payment Fee Deducted)</h4>
-            <p class="text-subtle text-sm" style="margin:0 0 0.6rem">Gross paid: ${formatCurrency(b.paymentRequest.amount)} • 10% fee: ${formatCurrency(Math.round(Number(b.paymentRequest.amount) * 0.10))} • Net 90%: ${formatCurrency(Math.round(Number(b.paymentRequest.amount) * 0.90))}</p>
-            <form id="mgr-refund-form" class="flex-gap">
-              <input name="amount" type="number" class="input" style="max-width:150px" min="1" required value="${escapeHtml(Math.round(Number(b.paymentRequest.amount) * 0.90))}" />
-              <input name="reason" class="input" style="flex:1;min-width:180px" required placeholder="Refund reason (min 4 chars)" />
-              <button type="submit" class="btn btn-danger btn-sm">Process Refund</button>
+            <h4 style="margin:0 0 0.4rem">Issue Refund via Razorpay (Default 10% Deduction — Customizable)</h4>
+            <p class="text-subtle text-sm" style="margin:0 0 0.6rem">Gross paid: ${formatCurrency(b.paymentRequest.amount)} • Default 10% fee: ${formatCurrency(Math.round(Number(b.paymentRequest.amount) * 0.10 * 100) / 100)} • Net refund: <strong id="mgr-rf-net">${formatCurrency(Math.round(Number(b.paymentRequest.amount) * 0.90 * 100) / 100)}</strong></p>
+            <form id="mgr-refund-form" class="flex-gap" style="flex-wrap:wrap">
+              <div style="display:flex;flex-direction:column;gap:0.2rem">
+                <span class="text-subtle" style="font-size:0.72rem">Deduction Fee (INR)</span>
+                <input id="mgr-rf-ded" name="deductionAmount" type="number" class="input" style="max-width:155px" min="0" max="${escapeHtml(String(b.paymentRequest.amount))}" step="any" required value="${escapeHtml(String(Math.round(Number(b.paymentRequest.amount) * 0.10 * 100) / 100))}" />
+              </div>
+              <div style="display:flex;flex-direction:column;gap:0.2rem;flex:1;min-width:180px">
+                <span class="text-subtle" style="font-size:0.72rem">Reason</span>
+                <input name="reason" class="input" required placeholder="Refund reason (min 4 chars)" />
+              </div>
+              <button type="submit" class="btn btn-danger btn-sm" style="align-self:flex-end">Refund via Razorpay</button>
             </form>
           </div>
         `
@@ -1818,17 +2006,26 @@ export async function renderDashboard(container, { user, navigate, query, toggle
           }
         });
 
+        const mgrRfDed = document.getElementById('mgr-rf-ded');
+        const mgrRfNet = document.getElementById('mgr-rf-net');
+        if (mgrRfDed && mgrRfNet && b.paymentRequest) {
+          mgrRfDed.addEventListener('input', () => {
+            const g = Number(b.paymentRequest.amount || 0);
+            const d = Math.min(g, Math.max(0, Number(mgrRfDed.value) || 0));
+            mgrRfNet.textContent = formatCurrency(Math.max(0, Math.round((g - d) * 100) / 100));
+          });
+        }
         document.getElementById('mgr-refund-form')?.addEventListener('submit', async (ev) => {
           ev.preventDefault();
           const fd = new FormData(ev.currentTarget);
           try {
-            await api.post('/api/payments/refunds', {
+            const out = await api.post('/api/payments/refunds', {
               bookingRequestId: b.id,
-              amount: Number(fd.get('amount')),
+              deductionAmount: Number(fd.get('deductionAmount')),
               reason: fd.get('reason'),
             });
             close();
-            showToast('Refund processed and invoice voided', 'success');
+            showToast(`Refund processed (${out.refund?.provider_refund_id || 'OK'}) and invoice voided`, 'success');
             loadTab();
           } catch (err) {
             showToast(err.message, 'error');

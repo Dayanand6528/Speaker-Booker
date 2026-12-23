@@ -1312,4 +1312,161 @@ describe('Speaker Booker Node.js API & Workflow', () => {
     assert.equal(tooLow.status, 200);
     assert.equal(tooLow.json.speakers.length, 0);
   });
+
+  it('verifies customer UTR directly via Razorpay API (never captures on mismatch), processes custom-deduction Razorpay refund, and exposes username in ledger', async () => {
+    const adminLogin = await req('/api/auth/login', { method: 'POST', body: { email: 'admin@speakerbooker.com', password: 'Admin@123' } });
+    const adminToken = adminLogin.json.token;
+    const custLogin = await req('/api/auth/login', { method: 'POST', body: { email: 'customer@techcorp.com', password: 'Customer@123' } });
+    const custToken = custLogin.json.token;
+
+    const spRes = await req('/api/speakers');
+    const speakerId = spRes.json.speakers[0].id;
+
+    // Create booking + allocate + issue payment request in sandbox first
+    const createRes = await req('/api/bookings', {
+      method: 'POST',
+      token: custToken,
+      body: { eventName: 'Razorpay UTR Match Summit', eventType: 'conference', eventDate: '2028-04-12', budgetAmount: 50000, venueCity: 'Mumbai', venueState: 'Maharashtra' },
+    });
+    assert.equal(createRes.status, 201);
+    const bId = createRes.json.booking.id;
+
+    const alloc = await req(`/api/bookings/${bId}/allocate`, { method: 'POST', token: adminToken, body: { speakerId, agreedAmount: 50000 } });
+    assert.equal(alloc.status, 200);
+
+    const payReq = await req('/api/payments/request', { method: 'POST', token: adminToken, body: { bookingRequestId: bId, amount: 50000 } });
+    assert.equal(payReq.status, 201);
+    const prId = payReq.json.paymentRequest.id;
+    const ordId = payReq.json.paymentRequest.razorpay_order_id;
+
+    const origFetch = globalThis.fetch;
+    const prevLive = config.isRazorpayLive;
+    const prevKeyId = config.razorpayKeyId;
+    const prevKeySec = config.razorpayKeySecret;
+
+    let mockOrderPayments = [];
+    let mockSinglePayment = null;
+    let mockRefundCalls = [];
+
+    try {
+      config.isRazorpayLive = true;
+      config.razorpayKeyId = 'rzp_test_mockid';
+      config.razorpayKeySecret = 'mock_rzp_secret_12345';
+
+      // Set order ID to live-style prefix so code queries /v1/orders/{id}/payments
+      const liveOrdId = 'order_MOCKLIVE001';
+      const livePayId = 'pay_MOCKLIVE001';
+      getDb().prepare('UPDATE payment_requests SET razorpay_order_id = ?, is_sandbox = 0 WHERE id = ?').run(liveOrdId, prId);
+
+      globalThis.fetch = async (url, opts) => {
+        const u = String(url);
+        if (u.startsWith('https://api.razorpay.com/v1/payments/') && u.endsWith('/refund')) {
+          const parsedBody = opts?.body ? JSON.parse(opts.body) : {};
+          mockRefundCalls.push({ url: u, body: parsedBody });
+          return new Response(JSON.stringify({ id: 'rfnd_MOCKLIVE99', amount: parsedBody.amount, currency: 'INR', status: 'processed' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (u.includes('/v1/orders/order_MOCKLIVE001/payments')) {
+          return new Response(JSON.stringify({ items: mockOrderPayments }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        if (u.endsWith(`/v1/payments/${livePayId}`)) {
+          return new Response(JSON.stringify(mockSinglePayment), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        if (u.includes('/v1/payments?count=100')) {
+          return new Response(JSON.stringify({ items: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        return origFetch(url, opts);
+      };
+
+      // 1. Customer finishes checkout (awaitUtrVerification: true) -> AUTHENTICATED, NOT CAPTURED!
+      mockSinglePayment = { id: livePayId, order_id: liveOrdId, status: 'captured', amount: 5000000, currency: 'INR', method: 'upi', vpa: 'buyer@upi', acquirer_data: { rrn: '512345678912' } };
+      const sig = computeHmacSha256Hex(`${liveOrdId}|${livePayId}`, config.razorpayKeySecret);
+      const recv = await req('/api/payments/verify', {
+        method: 'POST',
+        token: custToken,
+        body: { razorpayOrderId: liveOrdId, razorpayPaymentId: livePayId, razorpaySignature: sig, awaitUtrVerification: true },
+      });
+      assert.equal(recv.status, 200);
+      assert.equal(recv.json.awaitUtr, true);
+      assert.equal(recv.json.paymentStatus, 'AUTHENTICATED');
+      assert.equal(recv.json.paymentReceived, true);
+
+      // Booking is awaiting UTR verification and payment is STILL NOT CAPTURED
+      const afterCheckout = await req(`/api/bookings/${bId}`, { token: custToken });
+      assert.equal(afterCheckout.json.booking.status, 'PAYMENT_VERIFICATION');
+      assert.equal(afterCheckout.json.booking.paymentRequest.status, 'AUTHENTICATED');
+
+      // 2. Customer submits wrong UTR -> Admin clicks Verify Receipt (NO UTR in body) -> 422, stays NOT CAPTURED
+      await req(`/api/payments/${prId}/submit-utr`, { method: 'POST', token: custToken, body: { utrReference: '999999999999' } });
+      mockOrderPayments = [{ ...mockSinglePayment, acquirer_data: { rrn: '512345678912' } }];
+      const mismatch = await req(`/api/payments/${prId}/admin-verify-manual`, { method: 'POST', token: adminToken, body: {} });
+      assert.equal(mismatch.status, 422);
+      assert.equal(mismatch.json.matched, false);
+      assert.equal((await req(`/api/payments?bookingRequestId=${bId}`, { token: adminToken })).json.paymentRequest.status, 'AUTHENTICATED');
+
+      // 3. Correct UTR but status is 'authorized' (not captured) -> 422, stays NOT CAPTURED
+      await req(`/api/payments/${prId}/submit-utr`, { method: 'POST', token: custToken, body: { utrReference: '512345678912' } });
+      mockSinglePayment = { ...mockSinglePayment, status: 'authorized' };
+      mockOrderPayments = [mockSinglePayment];
+      const notCap = await req(`/api/payments/${prId}/admin-verify-manual`, { method: 'POST', token: adminToken, body: {} });
+      assert.equal(notCap.status, 422);
+      assert.equal((await req(`/api/payments?bookingRequestId=${bId}`, { token: adminToken })).json.paymentRequest.status, 'AUTHENTICATED');
+
+      // 4. Correct UTR + wrong amount -> 422, stays NOT CAPTURED
+      mockSinglePayment = { ...mockSinglePayment, status: 'captured', amount: 10000 };
+      mockOrderPayments = [mockSinglePayment];
+      const badAmt = await req(`/api/payments/${prId}/admin-verify-manual`, { method: 'POST', token: adminToken, body: {} });
+      assert.equal(badAmt.status, 422);
+      assert.equal((await req(`/api/payments?bookingRequestId=${bId}`, { token: adminToken })).json.paymentRequest.status, 'AUTHENTICATED');
+
+      // 5. Exact UTR + captured + exact ₹50,000 -> 200 CAPTURED with full Razorpay details!
+      mockSinglePayment = { ...mockSinglePayment, status: 'captured', amount: 5000000, fee: 118000, tax: 18000 };
+      mockOrderPayments = [mockSinglePayment];
+      const okVerify = await req(`/api/payments/${prId}/admin-verify-manual`, { method: 'POST', token: adminToken, body: {} });
+      assert.equal(okVerify.status, 200);
+      assert.equal(okVerify.json.matched, true);
+      assert.equal(okVerify.json.verificationSource, 'razorpay_api');
+      assert.equal(okVerify.json.razorpayPayment.id, livePayId);
+      assert.equal(okVerify.json.razorpayPayment.rrn, '512345678912');
+      assert.equal(okVerify.json.customerEmail, 'customer@techcorp.com');
+      assert.equal((await req(`/api/payments?bookingRequestId=${bId}`, { token: adminToken })).json.paymentRequest.status, 'CAPTURED');
+
+      // 6. Customer requests refund -> Admin processes refund via Razorpay with custom deduction (₹7,500 -> ₹42,500 net)
+      const custRef = await req(`/api/bookings/${bId}/request-refund`, { method: 'POST', token: custToken, body: { reason: 'Event shifted due to exam timetable.' } });
+      assert.equal(custRef.status, 200);
+      const refundId = custRef.json.booking.refunds[0].id;
+
+      const procRef = await req(`/api/payments/refunds/${refundId}/process`, {
+        method: 'POST',
+        token: adminToken,
+        body: { deductionAmount: 7500, reason: 'Approved custom ₹7,500 fee deduction' },
+      });
+      assert.equal(procRef.status, 200);
+      assert.equal(procRef.json.refund.provider_refund_id, 'rfnd_MOCKLIVE99');
+      assert.equal(procRef.json.breakdown.deductionAmount, 7500);
+      assert.equal(procRef.json.breakdown.netAmount, 42500);
+      assert.equal(mockRefundCalls.length, 1);
+      assert.equal(mockRefundCalls[0].body.amount, 4250000);
+
+      // 7. Verified transaction ledger includes customerName & customerEmail
+      const ledger = await req('/api/payments', { token: adminToken });
+      assert.equal(ledger.status, 200);
+      const refTxn = ledger.json.transactions.find((t) => t.providerTxnId === 'rfnd_MOCKLIVE99');
+      assert.ok(refTxn, 'Expected processed refund transaction in ledger');
+      assert.equal(refTxn.customerEmail, 'customer@techcorp.com');
+      assert.ok(refTxn.customerName && refTxn.customerName.length > 0);
+      const capTxn = ledger.json.transactions.find((t) => t.providerTxnId === livePayId && t.verified === true);
+      assert.ok(capTxn, 'Expected verified capture transaction in ledger');
+      assert.equal(capTxn.customerEmail, 'customer@techcorp.com');
+
+      assert.ok(ordId); // silence unused
+    } finally {
+      globalThis.fetch = origFetch;
+      config.isRazorpayLive = prevLive;
+      config.razorpayKeyId = prevKeyId;
+      config.razorpayKeySecret = prevKeySec;
+    }
+  });
 });

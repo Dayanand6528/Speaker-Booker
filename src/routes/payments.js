@@ -27,6 +27,145 @@ import {
   recordStatusHistory,
 } from '../utils/workflow.js';
 
+function razorpayAuthHeader() {
+  return `Basic ${Buffer.from(`${config.razorpayKeyId}:${config.razorpayKeySecret}`).toString('base64')}`;
+}
+
+async function razorpayApiRequest(apiPath, { method = 'GET', body } = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12_000);
+  try {
+    const response = await fetch(`https://api.razorpay.com${apiPath}`, {
+      method,
+      headers: {
+        Authorization: razorpayAuthHeader(),
+        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: controller.signal,
+    });
+    const text = await response.text();
+    let data = null;
+    try { data = JSON.parse(text); } catch { data = null; }
+    if (!response.ok) {
+      const msg = data?.error?.description || data?.error?.reason || text || `HTTP ${response.status}`;
+      throw new AppError(502, `Razorpay API error: ${msg}`);
+    }
+    return data;
+  } catch (err) {
+    if (err instanceof AppError) throw err;
+    if (err.name === 'AbortError') throw new AppError(504, 'Razorpay API request timed out. Please retry.');
+    throw new AppError(502, `Unable to reach Razorpay API: ${err.message}`);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function normalizeUtrDigits(val) {
+  return String(val ?? '').replace(/\D/g, '');
+}
+
+function extractRazorpayUtrs(rzpPayment) {
+  const acq = rzpPayment?.acquirer_data || {};
+  return [acq.rrn, acq.upi_transaction_id, acq.bank_transaction_id]
+    .map((v) => String(v ?? '').trim())
+    .filter(Boolean);
+}
+
+function paymentMatchesUtr(rzpPayment, expectedUtr) {
+  const target = String(expectedUtr || '').trim();
+  const targetDigits = normalizeUtrDigits(target);
+  if (!target) return false;
+  return extractRazorpayUtrs(rzpPayment).some((candidate) => {
+    if (candidate.toLowerCase() === target.toLowerCase()) return true;
+    const candDigits = normalizeUtrDigits(candidate);
+    return targetDigits.length === 12 && candDigits === targetDigits;
+  });
+}
+
+function sanitizeRazorpayPayment(p) {
+  if (!p) return null;
+  const acq = p.acquirer_data || {};
+  return {
+    id: p.id || null,
+    orderId: p.order_id || null,
+    status: p.status || null,
+    amountPaise: p.amount ?? null,
+    amountRupees: p.amount !== undefined && p.amount !== null ? Math.round(Number(p.amount)) / 100 : null,
+    currency: p.currency || 'INR',
+    method: p.method || null,
+    vpa: p.vpa || null,
+    bank: p.bank || null,
+    wallet: p.wallet || null,
+    cardNetwork: p.card?.network || null,
+    cardLast4: p.card?.last4 || null,
+    email: p.email || null,
+    contact: p.contact || null,
+    rrn: acq.rrn || null,
+    upiTransactionId: acq.upi_transaction_id || null,
+    bankTransactionId: acq.bank_transaction_id || null,
+    feeRupees: p.fee !== undefined && p.fee !== null ? Math.round(Number(p.fee)) / 100 : null,
+    taxRupees: p.tax !== undefined && p.tax !== null ? Math.round(Number(p.tax)) / 100 : null,
+    description: p.description || null,
+    createdAt: p.created_at ? new Date(Number(p.created_at) * 1000).toISOString() : null,
+    errorDescription: p.error_description || null,
+  };
+}
+
+async function findRazorpayPaymentByUtr({ orderId, paymentId, utr }) {
+  const seen = new Set();
+  const candidates = [];
+  const addItems = (items) => {
+    for (const item of items || []) {
+      if (item && item.id && !seen.has(item.id)) {
+        seen.add(item.id);
+        candidates.push(item);
+      }
+    }
+  };
+
+  let orderPayments = [];
+  if (orderId && !String(orderId).startsWith('order_SB_')) {
+    try {
+      const ordData = await razorpayApiRequest(`/v1/orders/${encodeURIComponent(orderId)}/payments`);
+      orderPayments = Array.isArray(ordData?.items) ? ordData.items : [];
+      addItems(orderPayments);
+    } catch {
+      // Order lookup failed — fall through to payment ID / account scan
+    }
+  }
+
+  if (paymentId && String(paymentId).startsWith('pay_') && !seen.has(paymentId)) {
+    try {
+      const single = await razorpayApiRequest(`/v1/payments/${encodeURIComponent(paymentId)}`);
+      if (single?.id) addItems([single]);
+    } catch {
+      // Ignore if payment ID not directly readable
+    }
+  }
+
+  let matched = candidates.find((p) => paymentMatchesUtr(p, utr) && p.status === 'captured')
+    || candidates.find((p) => paymentMatchesUtr(p, utr));
+
+  if (!matched) {
+    // Also scan recent payments on the Razorpay account (covers direct static UPI QR payments)
+    for (let page = 0; page < 3; page += 1) {
+      const listData = await razorpayApiRequest(`/v1/payments?count=100&skip=${page * 100}`);
+      const items = Array.isArray(listData?.items) ? listData.items : [];
+      addItems(items);
+      matched = items.find((p) => paymentMatchesUtr(p, utr) && p.status === 'captured')
+        || items.find((p) => paymentMatchesUtr(p, utr));
+      if (matched || items.length < 100) break;
+    }
+  }
+
+  return {
+    matchedPayment: matched || null,
+    orderPayments: orderPayments.map(sanitizeRazorpayPayment),
+    checkedCount: candidates.length,
+  };
+}
+
 async function createRazorpayOrderRemote({ amount, currency, receipt, notes }) {
   if (!config.isRazorpayLive) {
     return {
@@ -39,26 +178,94 @@ async function createRazorpayOrderRemote({ amount, currency, receipt, notes }) {
       isSandbox: true,
     };
   }
-  const auth = Buffer.from(`${config.razorpayKeyId}:${config.razorpayKeySecret}`).toString('base64');
-  const response = await fetch('https://api.razorpay.com/v1/orders', {
+  const data = await razorpayApiRequest('/v1/orders', {
     method: 'POST',
-    headers: {
-      Authorization: `Basic ${auth}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
+    body: {
       amount: Math.round(amount * 100),
       currency,
       receipt,
       notes,
-    }),
+    },
   });
-  if (!response.ok) {
-    const errText = await response.text();
-    throw new AppError(502, `Razorpay order creation failed: ${errText}`);
-  }
-  const data = await response.json();
   return { ...data, isSandbox: false };
+}
+
+export function markPaymentReceivedAwaitingUtr(db, { paymentRequest, razorpayOrderId, razorpayPaymentId, rawEvent, idempotencyKey, actorRole = ROLES.CUSTOMER, actorId = null }) {
+  const now = nowIso();
+  const booking = db.prepare('SELECT * FROM booking_requests WHERE id = ?').get(paymentRequest.booking_request_id);
+  const existingPr = db.prepare('SELECT * FROM payment_requests WHERE id = ?').get(paymentRequest.id);
+  if (!existingPr) return { paymentRequest: null, booking };
+
+  // Never downgrade an already-CAPTURED or REFUNDED payment back to AUTHENTICATED
+  if (existingPr.status !== PAYMENT_STATUS.CAPTURED && existingPr.status !== PAYMENT_STATUS.REFUNDED) {
+    db.prepare(`
+      UPDATE payment_requests
+      SET status = ?, razorpay_order_id = COALESCE(?, razorpay_order_id),
+          razorpay_payment_id = COALESCE(?, razorpay_payment_id), updated_at = ?
+      WHERE id = ?
+    `).run(PAYMENT_STATUS.AUTHENTICATED, razorpayOrderId, razorpayPaymentId, now, paymentRequest.id);
+  }
+
+  if (idempotencyKey) {
+    const existingTxn = db.prepare('SELECT id FROM payment_transactions WHERE idempotency_key = ?').get(idempotencyKey);
+    if (!existingTxn) {
+      db.prepare(`
+        INSERT INTO payment_transactions (
+          id, payment_request_id, provider, provider_txn_id, provider_order_id,
+          event, amount, currency, status, raw_event_json, idempotency_key,
+          verified, verified_at, created_at
+        ) VALUES (?, ?, 'razorpay', ?, ?, 'payment.received_awaiting_utr', ?, ?, ?, ?, ?, 0, NULL, ?)
+      `).run(
+        uuid(),
+        paymentRequest.id,
+        razorpayPaymentId,
+        razorpayOrderId || paymentRequest.razorpay_order_id,
+        paymentRequest.amount,
+        paymentRequest.currency,
+        TRANSACTION_STATUS.PENDING,
+        JSON.stringify(rawEvent || {}),
+        idempotencyKey,
+        now
+      );
+    }
+  }
+
+  if (booking && [BOOKING_STATUS.PAYMENT_REQUESTED, BOOKING_STATUS.PAYMENT_PENDING].includes(booking.status)) {
+    db.prepare(`
+      UPDATE booking_requests
+      SET status = ?, previous_status = ?, status_changed_at = ?, updated_at = ?
+      WHERE id = ?
+    `).run(BOOKING_STATUS.PAYMENT_VERIFICATION, booking.status, now, now, booking.id);
+
+    recordStatusHistory(db, {
+      bookingRequestId: booking.id,
+      fromStatus: booking.status,
+      toStatus: BOOKING_STATUS.PAYMENT_VERIFICATION,
+      actorRole,
+      actorId,
+      reason: `Payment received on Razorpay (${razorpayPaymentId}). Awaiting customer 12-digit UTR & Admin verification.`,
+    });
+
+    createNotification(db, {
+      profileId: booking.customer_id,
+      bookingRequestId: booking.id,
+      type: NOTIFICATION_TYPE.PAYMENT_RECEIVED,
+      title: `Payment received for ${booking.reference} — Submit UTR`,
+      body: `We detected your payment (${razorpayPaymentId}). Please submit your 12-digit UPI UTR / RRN number so Admin can verify and complete confirmation.`,
+    });
+
+    notifyAdmins(db, {
+      bookingRequestId: booking.id,
+      type: NOTIFICATION_TYPE.PAYMENT_RECEIVED,
+      title: `Payment received (awaiting UTR): ${booking.reference}`,
+      body: `Razorpay payment ${razorpayPaymentId} received for "${booking.event_name}". Awaiting customer UTR submission before Verify Receipt.`,
+    });
+  }
+
+  return {
+    paymentRequest: db.prepare('SELECT * FROM payment_requests WHERE id = ?').get(paymentRequest.id),
+    booking: db.prepare('SELECT * FROM booking_requests WHERE id = ?').get(paymentRequest.booking_request_id),
+  };
 }
 
 export function markPaymentCaptured(db, { paymentRequest, razorpayOrderId, razorpayPaymentId, rawEvent, idempotencyKey, actorRole = ROLES.CUSTOMER, actorId = null, provider = 'razorpay' }) {
@@ -181,22 +388,30 @@ export function registerPaymentRoutes(router) {
     const refunds = db.prepare(`
       SELECT
         r.id, r.booking_request_id AS bookingRequestId, r.gross_amount AS grossAmount, r.cancellation_fee AS cancellationFee,
-        r.amount, r.currency, r.reason,
+        r.amount, r.currency, r.reason, r.provider_refund_id AS providerRefundId,
         r.status, r.approved_at AS approvedAt, r.processed_at AS processedAt, r.created_at AS createdAt,
-        b.reference AS bookingReference, b.event_name AS eventName
+        b.reference AS bookingReference, b.event_name AS eventName,
+        pr.full_name AS customerName, pr.email AS customerEmail,
+        pay.id AS paymentRequestId, pay.amount AS paidAmount, pay.status AS paymentStatus,
+        pay.razorpay_payment_id AS razorpayPaymentId, pay.is_sandbox AS isSandbox,
+        pay.invoice_number AS invoiceNumber
       FROM refund_requests r
       JOIN booking_requests b ON b.id = r.booking_request_id
+      JOIN profiles pr ON pr.id = b.customer_id
+      LEFT JOIN payment_requests pay ON pay.booking_request_id = r.booking_request_id
       ORDER BY r.created_at DESC
-    `).all();
+    `).all().map((r) => ({ ...r, isSandbox: Boolean(r.isSandbox) }));
 
     const transactions = db.prepare(`
       SELECT
         t.id, t.provider, t.provider_txn_id AS providerTxnId, t.provider_order_id AS providerOrderId,
         t.event, t.amount, t.currency, t.status, t.verified, t.verified_at AS verifiedAt, t.created_at AS createdAt,
-        p.invoice_number AS invoiceNumber, b.reference AS bookingReference
+        p.invoice_number AS invoiceNumber, b.reference AS bookingReference,
+        pr.full_name AS customerName, pr.email AS customerEmail
       FROM payment_transactions t
       JOIN payment_requests p ON p.id = t.payment_request_id
       JOIN booking_requests b ON b.id = p.booking_request_id
+      JOIN profiles pr ON pr.id = b.customer_id
       ORDER BY t.created_at DESC
       LIMIT 50
     `).all().map((t) => ({ ...t, verified: Boolean(t.verified) }));
@@ -483,6 +698,9 @@ export function registerPaymentRoutes(router) {
         eventName: booking.event_name,
         utrReference: decryptField(activePr.utr_reference, { table: 'payment_requests', column: 'utr_reference' }) || null,
         utrSubmittedAt: activePr.utr_submitted_at || null,
+        paymentStatus: activePr.status,
+        paymentReceived: activePr.status === PAYMENT_STATUS.AUTHENTICATED || (Boolean(activePr.razorpay_payment_id) && String(activePr.razorpay_payment_id).startsWith('pay_')),
+        razorpayPaymentId: activePr.razorpay_payment_id || null,
         qrUrl: '/images/payment-qr.jpg',
         keyId: config.isRazorpayLive ? config.razorpayKeyId : 'sandbox_key',
         isSandbox: Boolean(activePr.is_sandbox || !config.isRazorpayLive),
@@ -497,6 +715,69 @@ export function registerPaymentRoutes(router) {
     });
   });
 
+  // Real-time payment status poll (checks Razorpay order payments so UI updates instantly before UTR submission)
+  router.get('/api/payments/:id/live-status', async (req, res, { params }) => {
+    const user = requireAuth(req);
+    const db = getDb();
+    const pr = db.prepare('SELECT * FROM payment_requests WHERE id = ? OR booking_request_id = ?').get(params.id, params.id);
+    if (!pr) throw new AppError(404, 'Payment request not found');
+    const booking = db.prepare('SELECT * FROM booking_requests WHERE id = ?').get(pr.booking_request_id);
+    if (!hasRole(user, ROLES.SUPER_ADMIN) && booking.customer_id !== user.id) {
+      throw new AppError(403, 'Not authorized');
+    }
+
+    let livePayment = null;
+    if (
+      config.isRazorpayLive &&
+      pr.status !== PAYMENT_STATUS.CAPTURED &&
+      pr.status !== PAYMENT_STATUS.REFUNDED &&
+      pr.razorpay_order_id &&
+      !String(pr.razorpay_order_id).startsWith('order_SB_')
+    ) {
+      try {
+        const ordData = await razorpayApiRequest(`/v1/orders/${encodeURIComponent(pr.razorpay_order_id)}/payments`);
+        const items = Array.isArray(ordData?.items) ? ordData.items : [];
+        const expectedPaise = Math.round(Number(pr.amount) * 100);
+        const found = items.find((p) => ['captured', 'authorized'].includes(p.status) && Number(p.amount) === expectedPaise);
+        if (found) {
+          livePayment = sanitizeRazorpayPayment(found);
+          runInTransaction((tx) => {
+            markPaymentReceivedAwaitingUtr(tx, {
+              paymentRequest: pr,
+              razorpayOrderId: pr.razorpay_order_id,
+              razorpayPaymentId: found.id,
+              rawEvent: { source: 'live_status_poll', razorpayPayment: livePayment },
+              idempotencyKey: `received:${pr.razorpay_order_id}:${found.id}`,
+              actorRole: user.role,
+              actorId: user.id,
+            });
+          });
+        }
+      } catch {
+        // Keep returning DB state smoothly if Razorpay briefly times out
+      }
+    }
+
+    const freshPr = db.prepare('SELECT * FROM payment_requests WHERE id = ?').get(pr.id);
+    const freshBooking = db.prepare('SELECT status FROM booking_requests WHERE id = ?').get(pr.booking_request_id);
+    const utr = decryptField(freshPr.utr_reference, { table: 'payment_requests', column: 'utr_reference' }) || null;
+    const paymentReceived =
+      freshPr.status === PAYMENT_STATUS.AUTHENTICATED ||
+      freshPr.status === PAYMENT_STATUS.CAPTURED ||
+      Boolean(livePayment);
+
+    sendJson(res, 200, {
+      success: true,
+      paymentStatus: freshPr.status,
+      bookingStatus: freshBooking?.status || null,
+      paymentReceived,
+      razorpayPaymentId: freshPr.razorpay_payment_id || livePayment?.id || null,
+      utrReference: utr,
+      utrSubmittedAt: freshPr.utr_submitted_at || null,
+      livePayment,
+    });
+  });
+
   // Server-side Razorpay signature verification
   router.post('/api/payments/verify', async (req, res) => {
     const user = requireAuth(req);
@@ -507,6 +788,7 @@ export function registerPaymentRoutes(router) {
     const razorpayOrderId = requireString(body.razorpayOrderId, 'razorpayOrderId');
     const razorpayPaymentId = requireString(body.razorpayPaymentId, 'razorpayPaymentId');
     const razorpaySignature = requireString(body.razorpaySignature, 'razorpaySignature');
+    const awaitUtrVerification = body.awaitUtrVerification === true;
 
     const pr = db.prepare('SELECT * FROM payment_requests WHERE razorpay_order_id = ?').get(razorpayOrderId);
     if (!pr) throw new AppError(404, 'Payment request not found for order ID');
@@ -522,19 +804,66 @@ export function registerPaymentRoutes(router) {
       throw new AppError(400, 'Invalid Razorpay payment signature');
     }
 
+    let safePayment = null;
+    if (config.isRazorpayLive && String(razorpayPaymentId).startsWith('pay_')) {
+      const rzpPay = await razorpayApiRequest(`/v1/payments/${encodeURIComponent(razorpayPaymentId)}`);
+      safePayment = sanitizeRazorpayPayment(rzpPay);
+      const expectedPaise = Math.round(Number(pr.amount) * 100);
+      if (Number(rzpPay.amount) !== expectedPaise) {
+        logSecurityEvent(db, {
+          eventType: 'RAZORPAY_AMOUNT_MISMATCH',
+          severity: 'CRITICAL',
+          ipAddress: ip,
+          userId: user.id,
+          email: user.email,
+          path: '/api/payments/verify',
+          details: { expectedPaise, receivedPaise: Number(rzpPay.amount), razorpayPaymentId },
+        });
+        throw new AppError(422, `Payment amount mismatch. Expected ₹${Number(pr.amount).toLocaleString('en-IN')}, Razorpay reported ₹${(Number(rzpPay.amount) / 100).toLocaleString('en-IN')}.`);
+      }
+      if (!['captured', 'authorized'].includes(String(rzpPay.status || '').toLowerCase())) {
+        throw new AppError(422, `Razorpay payment status is "${rzpPay.status}" — payment is not completed.`);
+      }
+    }
+
+    // Customer real-time checkout flow: confirm receipt in real-time, keep NOT CAPTURED until UTR matches on Admin Verify Receipt!
+    if (awaitUtrVerification) {
+      const rec = runInTransaction((tx) =>
+        markPaymentReceivedAwaitingUtr(tx, {
+          paymentRequest: pr,
+          razorpayOrderId,
+          razorpayPaymentId,
+          rawEvent: { source: 'client_verify_await_utr', razorpayOrderId, razorpayPaymentId, razorpayPayment: safePayment },
+          idempotencyKey: `received:${razorpayOrderId}:${razorpayPaymentId}`,
+          actorRole: user.role,
+          actorId: user.id,
+        })
+      );
+      sendJson(res, 200, {
+        success: true,
+        awaitUtr: true,
+        paymentReceived: true,
+        paymentStatus: rec.paymentRequest?.status || PAYMENT_STATUS.AUTHENTICATED,
+        razorpayPaymentId,
+        razorpayPayment: safePayment,
+        paymentRequest: rec.paymentRequest,
+      });
+      return;
+    }
+
     const result = runInTransaction((tx) =>
       markPaymentCaptured(tx, {
         paymentRequest: pr,
         razorpayOrderId,
         razorpayPaymentId,
-        rawEvent: { source: 'client_verify', razorpayOrderId, razorpayPaymentId },
+        rawEvent: { source: 'client_verify', razorpayOrderId, razorpayPaymentId, razorpayPayment: safePayment },
         idempotencyKey: `verify:${razorpayOrderId}:${razorpayPaymentId}`,
         actorRole: user.role,
         actorId: user.id,
       })
     );
 
-    sendJson(res, 200, { success: true, ...result });
+    sendJson(res, 200, { success: true, ...result, razorpayPayment: safePayment });
   });
 
   // Customer/Admin: submit UPI / bank UTR reference after scanning the QR code (NEVER confirms booking!)
@@ -597,10 +926,11 @@ export function registerPaymentRoutes(router) {
     });
   });
 
-  // Admin ONLY: manually verify a QR / bank transfer receipt
+  // Admin ONLY: verify payment receipt directly against live Razorpay API using customer's submitted UTR (zero manual re-entry!)
   router.post('/api/payments/:id/admin-verify-manual', async (req, res, { params }) => {
     const admin = requireRole(req, ROLES.SUPER_ADMIN);
     const db = getDb();
+    const ip = getClientIp(req);
     const body = await readJsonBody(req);
     const pr = db.prepare('SELECT * FROM payment_requests WHERE id = ? OR booking_request_id = ?').get(params.id, params.id);
     if (!pr) throw new AppError(404, 'Payment request not found');
@@ -612,12 +942,154 @@ export function registerPaymentRoutes(router) {
     }
 
     const existingUtrPlain = decryptField(pr.utr_reference, { table: 'payment_requests', column: 'utr_reference' });
+    const booking = db.prepare('SELECT * FROM booking_requests WHERE id = ?').get(pr.booking_request_id);
+    const customer = booking
+      ? db.prepare('SELECT full_name AS fullName, email FROM profiles WHERE id = ?').get(booking.customer_id)
+      : null;
+
+    // Live Razorpay API verification (matches customer's submitted UTR against real Razorpay account payments)
+    if (config.isRazorpayLive) {
+      const customerUtr = String(existingUtrPlain || '').trim();
+      if (!/^\d{12}$/.test(customerUtr)) {
+        throw new AppError(400, 'Customer has not submitted a 12-digit UTR number yet. Wait for the customer to submit their UTR before verifying.');
+      }
+
+      const { matchedPayment, orderPayments, checkedCount } = await findRazorpayPaymentByUtr({
+        orderId: pr.razorpay_order_id,
+        paymentId: pr.razorpay_payment_id,
+        utr: customerUtr,
+      });
+
+      if (!matchedPayment) {
+        logSecurityEvent(db, {
+          eventType: 'RAZORPAY_UTR_MISMATCH',
+          severity: 'HIGH',
+          ipAddress: ip,
+          userId: admin.id,
+          email: customer?.email || null,
+          path: `/api/payments/${pr.id}/admin-verify-manual`,
+          details: { bookingReference: booking?.reference || null, customerUtr, orderId: pr.razorpay_order_id, checkedCount },
+        });
+        sendJson(res, 422, {
+          success: false,
+          matched: false,
+          error: `UTR mismatch — no payment received on your Razorpay account matches UTR ${customerUtr}. Payment was NOT marked as captured.`,
+          customerUtr,
+          checkedCount,
+          orderPayments,
+        });
+        return;
+      }
+
+      const safePay = sanitizeRazorpayPayment(matchedPayment);
+      const expectedPaise = Math.round(Number(pr.amount) * 100);
+      const expectedCurrency = String(pr.currency || 'INR').toUpperCase();
+      const receivedStatus = String(matchedPayment.status || '').toLowerCase();
+
+      if (receivedStatus !== 'captured') {
+        logSecurityEvent(db, {
+          eventType: 'RAZORPAY_PAYMENT_NOT_CAPTURED',
+          severity: 'HIGH',
+          ipAddress: ip,
+          userId: admin.id,
+          email: customer?.email || null,
+          path: `/api/payments/${pr.id}/admin-verify-manual`,
+          details: { customerUtr, razorpayPaymentId: matchedPayment.id, status: receivedStatus },
+        });
+        sendJson(res, 422, {
+          success: false,
+          matched: false,
+          error: `UTR matched Razorpay payment ${matchedPayment.id}, but its status is "${receivedStatus}" (not captured). Payment was NOT marked as captured.`,
+          customerUtr,
+          razorpayPayment: safePay,
+        });
+        return;
+      }
+
+      if (String(matchedPayment.currency || 'INR').toUpperCase() !== expectedCurrency) {
+        sendJson(res, 422, {
+          success: false,
+          matched: false,
+          error: `Currency mismatch! Expected ${expectedCurrency}, Razorpay received ${matchedPayment.currency}. Payment was NOT marked as captured.`,
+          customerUtr,
+          razorpayPayment: safePay,
+        });
+        return;
+      }
+
+      if (Number(matchedPayment.amount) !== expectedPaise) {
+        logSecurityEvent(db, {
+          eventType: 'RAZORPAY_AMOUNT_MISMATCH',
+          severity: 'CRITICAL',
+          ipAddress: ip,
+          userId: admin.id,
+          email: customer?.email || null,
+          path: `/api/payments/${pr.id}/admin-verify-manual`,
+          details: { customerUtr, expectedPaise, receivedPaise: Number(matchedPayment.amount), razorpayPaymentId: matchedPayment.id },
+        });
+        sendJson(res, 422, {
+          success: false,
+          matched: false,
+          error: `Amount mismatch! Invoice expects ₹${Number(pr.amount).toLocaleString('en-IN')}, but Razorpay received ₹${(Number(matchedPayment.amount) / 100).toLocaleString('en-IN')}. Payment was NOT marked as captured.`,
+          customerUtr,
+          razorpayPayment: safePay,
+        });
+        return;
+      }
+
+      const result = runInTransaction((tx) => {
+        const freshPr = tx.prepare('SELECT * FROM payment_requests WHERE id = ?').get(pr.id);
+        const captured = markPaymentCaptured(tx, {
+          paymentRequest: freshPr,
+          razorpayOrderId: matchedPayment.order_id || freshPr.razorpay_order_id,
+          razorpayPaymentId: matchedPayment.id,
+          rawEvent: { source: 'admin_razorpay_utr_verify', customerUtr, verifiedBy: admin.id, razorpayPayment: safePay },
+          idempotencyKey: `rzp_utr_verified:${freshPr.id}:${matchedPayment.id}`,
+          actorRole: admin.role,
+          actorId: admin.id,
+          provider: 'razorpay',
+        });
+        logAdminActivity(tx, {
+          actorId: admin.id,
+          actorRole: admin.role,
+          action: 'ADMIN_RAZORPAY_UTR_VERIFIED',
+          resource: 'payment_request',
+          resourceId: freshPr.id,
+          after: {
+            bookingReference: booking?.reference || null,
+            customerUtr,
+            razorpayPaymentId: matchedPayment.id,
+            amount: freshPr.amount,
+            method: matchedPayment.method || null,
+          },
+          ipAddress: ip,
+          userAgent: req.headers['user-agent'] || null,
+        });
+        return captured;
+      });
+
+      sendJson(res, 200, {
+        success: true,
+        matched: true,
+        verificationSource: 'razorpay_api',
+        customerUtr,
+        bookingReference: booking?.reference || null,
+        eventName: booking?.event_name || null,
+        invoiceNumber: pr.invoice_number,
+        customerName: customer?.fullName || null,
+        customerEmail: customer?.email || null,
+        razorpayPayment: safePay,
+        ...result,
+      });
+      return;
+    }
+
+    // Local sandbox / test fallback when live Razorpay keys are disabled
     const suppliedUtr = optionalString(body.utrReference, 'utrReference', 40);
     const ref = suppliedUtr !== null ? suppliedUtr.trim() : (existingUtrPlain || '');
     if (!/^\d{12}$/.test(ref)) {
       throw new AppError(400, 'A valid fixed 12-digit numeric UPI UTR / RRN number is required to verify payment.');
     }
-    const booking = db.prepare('SELECT * FROM booking_requests WHERE id = ?').get(pr.booking_request_id);
 
     const encRef = encryptField(ref, { table: 'payment_requests', column: 'utr_reference' });
     const result = runInTransaction((tx) => {
@@ -641,13 +1113,13 @@ export function registerPaymentRoutes(router) {
         resource: 'payment_request',
         resourceId: freshPr.id,
         after: { bookingReference: booking?.reference || null, utrReference: ref, amount: freshPr.amount },
-        ipAddress: getClientIp(req),
+        ipAddress: ip,
         userAgent: req.headers['user-agent'] || null,
       });
       return captured;
     });
 
-    sendJson(res, 200, { success: true, ...result });
+    sendJson(res, 200, { success: true, matched: true, verificationSource: 'sandbox', customerUtr: ref, ...result });
   });
 
   // Dev/sandbox checkout simulator (disabled automatically when live Razorpay keys are configured)
@@ -701,54 +1173,143 @@ export function registerPaymentRoutes(router) {
     });
   });
 
-  // Admin: create / process refund request
-  router.post('/api/payments/refunds', async (req, res) => {
-    const admin = requireRole(req, ROLES.SUPER_ADMIN);
-    const body = await readJsonBody(req);
-    const bookingRequestId = requireString(body.bookingRequestId, 'bookingRequestId');
-    const amount = requirePositiveNumber(body.amount, 'amount');
-    const reason = requireString(body.reason, 'reason', { min: 4, max: 500 });
-    const status = body.status
-      ? requireEnum(body.status, REFUND_STATUS, 'status')
-      : REFUND_STATUS.PROCESSED;
-
+  async function executeRefund({ existingRefundRow = null, bookingRequestId, deductionAmountInput, explicitAmountInput, reason, status = REFUND_STATUS.PROCESSED, admin, req }) {
     const db = getDb();
     const booking = db.prepare('SELECT * FROM booking_requests WHERE id = ?').get(bookingRequestId);
     if (!booking) throw new AppError(404, 'Booking not found');
-    const pr = db.prepare('SELECT amount, status FROM payment_requests WHERE booking_request_id = ?').get(bookingRequestId);
-    if (pr && amount > Number(pr.amount)) {
-      throw new AppError(400, `Refund amount cannot exceed captured payment amount (INR ${Number(pr.amount).toLocaleString('en-IN')})`);
+    const pr = db.prepare('SELECT * FROM payment_requests WHERE booking_request_id = ?').get(bookingRequestId);
+
+    const grossAmount = pr && Number(pr.amount) > 0
+      ? Number(pr.amount)
+      : Number(existingRefundRow?.gross_amount || booking.final_amount || 0);
+    if (grossAmount <= 0) {
+      throw new AppError(400, 'No captured payment amount found to refund');
     }
 
-    const grossAmount = pr && Number(pr.amount) > 0 ? Number(pr.amount) : amount;
-    const cancellationFee = pr && amount <= grossAmount ? Math.max(0, Math.round((grossAmount - amount) * 100) / 100) : 0;
+    let cancellationFee;
+    let netAmount;
+    if (deductionAmountInput !== undefined && deductionAmountInput !== null && deductionAmountInput !== '') {
+      const parsedDed = Number(deductionAmountInput);
+      if (!Number.isFinite(parsedDed) || parsedDed < 0 || parsedDed > grossAmount) {
+        throw new AppError(400, `Deduction amount must be between ₹0 and ₹${grossAmount.toLocaleString('en-IN')}`);
+      }
+      cancellationFee = Math.round(parsedDed * 100) / 100;
+      netAmount = Math.round((grossAmount - cancellationFee) * 100) / 100;
+    } else if (explicitAmountInput !== undefined && explicitAmountInput !== null && explicitAmountInput !== '') {
+      const parsedAmt = requirePositiveNumber(explicitAmountInput, 'amount');
+      if (pr && parsedAmt > Number(pr.amount)) {
+        throw new AppError(400, `Refund amount cannot exceed captured payment amount (INR ${Number(pr.amount).toLocaleString('en-IN')})`);
+      }
+      netAmount = Math.round(parsedAmt * 100) / 100;
+      cancellationFee = Math.max(0, Math.round((grossAmount - netAmount) * 100) / 100);
+    } else {
+      // Default policy: always 10% deduction fee
+      cancellationFee = Math.round(grossAmount * 0.10 * 100) / 100;
+      netAmount = Math.round((grossAmount - cancellationFee) * 100) / 100;
+    }
+
+    const targetRefundId = existingRefundRow?.id || uuid();
+    let providerRefundId = null;
+    let razorpayRefundObj = null;
+
+    if (status === REFUND_STATUS.PROCESSED && netAmount > 0) {
+      if (config.isRazorpayLive) {
+        if (!pr || pr.is_sandbox || !String(pr.razorpay_payment_id || '').startsWith('pay_')) {
+          throw new AppError(400, 'No live Razorpay payment ID (pay_...) is linked to this booking. Cannot issue a real-time Razorpay refund.');
+        }
+        const rzpPayload = {
+          amount: Math.round(netAmount * 100),
+          speed: 'normal',
+          receipt: `rfnd_${targetRefundId.replace(/-/g, '').slice(0, 20)}`,
+          notes: {
+            bookingReference: booking.reference,
+            grossAmount: String(grossAmount),
+            deductionAmount: String(cancellationFee),
+            reason: String(reason).slice(0, 200),
+          },
+        };
+        razorpayRefundObj = await razorpayApiRequest(
+          `/v1/payments/${encodeURIComponent(pr.razorpay_payment_id)}/refund`,
+          { method: 'POST', body: rzpPayload }
+        );
+        providerRefundId = razorpayRefundObj?.id || null;
+        if (!providerRefundId) {
+          throw new AppError(502, 'Razorpay did not return a refund ID. Refund was NOT marked processed.');
+        }
+      } else {
+        providerRefundId = `rfnd_SB_${uuid().slice(0, 8)}`;
+      }
+    } else if (status === REFUND_STATUS.PROCESSED && netAmount === 0) {
+      providerRefundId = `rfnd_FULL_DED_${uuid().slice(0, 8)}`;
+    }
 
     const now = nowIso();
-    const refundId = uuid();
     const refund = runInTransaction((tx) => {
-      tx.prepare(`
-        INSERT INTO refund_requests (
-          id, booking_request_id, gross_amount, cancellation_fee, amount, currency, reason, requested_by_id,
-          approved_by_id, approved_at, status, provider_refund_id, processed_at, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(
-        refundId,
-        bookingRequestId,
-        grossAmount,
-        cancellationFee,
-        amount,
-        booking.currency,
-        reason,
-        admin.id,
-        admin.id,
-        now,
-        status,
-        status === REFUND_STATUS.PROCESSED ? `rfnd_SB_${uuid().slice(0, 8)}` : null,
-        status === REFUND_STATUS.PROCESSED ? now : null,
-        now
-      );
+      if (existingRefundRow) {
+        tx.prepare(`
+          UPDATE refund_requests
+          SET gross_amount = ?, cancellation_fee = ?, amount = ?, reason = ?,
+              approved_by_id = ?, approved_at = ?, status = ?, provider_refund_id = ?, processed_at = ?
+          WHERE id = ?
+        `).run(
+          grossAmount,
+          cancellationFee,
+          netAmount,
+          reason,
+          admin.id,
+          now,
+          status,
+          providerRefundId,
+          status === REFUND_STATUS.PROCESSED ? now : null,
+          targetRefundId
+        );
+      } else {
+        tx.prepare(`
+          INSERT INTO refund_requests (
+            id, booking_request_id, gross_amount, cancellation_fee, amount, currency, reason, requested_by_id,
+            approved_by_id, approved_at, status, provider_refund_id, processed_at, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+          targetRefundId,
+          bookingRequestId,
+          grossAmount,
+          cancellationFee,
+          netAmount,
+          booking.currency,
+          reason,
+          admin.id,
+          admin.id,
+          now,
+          status,
+          providerRefundId,
+          status === REFUND_STATUS.PROCESSED ? now : null,
+          now
+        );
+      }
 
       if (status === REFUND_STATUS.PROCESSED) {
+        if (pr && providerRefundId && netAmount > 0) {
+          tx.prepare(`
+            INSERT OR IGNORE INTO payment_transactions (
+              id, payment_request_id, provider, provider_txn_id, provider_order_id,
+              event, amount, currency, status, raw_event_json, idempotency_key,
+              verified, verified_at, created_at
+            ) VALUES (?, ?, ?, ?, ?, 'refund.processed', ?, ?, ?, ?, ?, 1, ?, ?)
+          `).run(
+            uuid(),
+            pr.id,
+            config.isRazorpayLive ? 'razorpay' : 'sandbox',
+            providerRefundId,
+            pr.razorpay_order_id,
+            netAmount,
+            booking.currency || 'INR',
+            TRANSACTION_STATUS.REFUNDED,
+            JSON.stringify(razorpayRefundObj || { source: 'sandbox_refund', grossAmount, cancellationFee, netAmount }),
+            `refund:${providerRefundId}`,
+            now,
+            now
+          );
+        }
         tx.prepare(`UPDATE booking_requests SET status = ?, previous_status = ?, status_changed_at = ?, updated_at = ? WHERE id = ?`).run(BOOKING_STATUS.REFUNDED, booking.status, now, now, bookingRequestId);
         tx.prepare(`UPDATE payment_requests SET status = ?, updated_at = ? WHERE booking_request_id = ?`).run(PAYMENT_STATUS.REFUNDED, now, bookingRequestId);
         tx.prepare(`UPDATE invoices SET status = 'VOID' WHERE booking_request_id = ?`).run(bookingRequestId);
@@ -758,32 +1319,78 @@ export function registerPaymentRoutes(router) {
           toStatus: BOOKING_STATUS.REFUNDED,
           actorRole: admin.role,
           actorId: admin.id,
-          reason: `Refund processed (INR ${amount.toLocaleString('en-IN')}): ${reason}`,
+          reason: `Refund processed via ${config.isRazorpayLive ? 'Razorpay' : 'Sandbox'} (Gross ₹${grossAmount.toLocaleString('en-IN')}, Deduction ₹${cancellationFee.toLocaleString('en-IN')}, Net Refund ₹${netAmount.toLocaleString('en-IN')}, Ref: ${providerRefundId}): ${reason}`,
         });
         createNotification(tx, {
           profileId: booking.customer_id,
           bookingRequestId,
           type: NOTIFICATION_TYPE.REFUND_ISSUED,
           title: `Refund processed for ${booking.reference}`,
-          body: `A refund of ₹${amount.toLocaleString('en-IN')} has been issued. Reason: ${reason}`,
+          body: `A refund of ₹${netAmount.toLocaleString('en-IN')} (deduction ₹${cancellationFee.toLocaleString('en-IN')}) has been issued via Razorpay (${providerRefundId}). Reason: ${reason}`,
         });
       }
 
       logAdminActivity(tx, {
         actorId: admin.id,
         actorRole: admin.role,
-        action: 'REFUND_RECORDED',
+        action: existingRefundRow ? 'REFUND_PROCESSED_RAZORPAY' : 'REFUND_RECORDED',
         resource: 'refund_request',
-        resourceId: refundId,
-        after: { bookingReference: booking.reference, amount, status, reason },
+        resourceId: targetRefundId,
+        after: { bookingReference: booking.reference, grossAmount, deductionAmount: cancellationFee, netAmount, providerRefundId, status, reason },
         ipAddress: getClientIp(req),
         userAgent: req.headers['user-agent'] || null,
       });
 
-      return tx.prepare('SELECT * FROM refund_requests WHERE id = ?').get(refundId);
+      return tx.prepare('SELECT * FROM refund_requests WHERE id = ?').get(targetRefundId);
     });
 
-    sendJson(res, 201, { success: true, refund });
+    return { refund, razorpayRefund: razorpayRefundObj, breakdown: { grossAmount, deductionAmount: cancellationFee, netAmount } };
+  }
+
+  // Admin: process an existing customer refund request right from the Payments page via live Razorpay API
+  router.post('/api/payments/refunds/:id/process', async (req, res, { params }) => {
+    const admin = requireRole(req, ROLES.SUPER_ADMIN);
+    const body = await readJsonBody(req);
+    const db = getDb();
+    const existing = db.prepare('SELECT * FROM refund_requests WHERE id = ?').get(params.id);
+    if (!existing) throw new AppError(404, 'Refund request not found');
+    if (existing.status === REFUND_STATUS.PROCESSED) {
+      throw new AppError(400, 'This refund has already been processed');
+    }
+    const reason = optionalString(body.reason, 'reason', 500) || existing.reason || 'Admin-approved refund';
+    const result = await executeRefund({
+      existingRefundRow: existing,
+      bookingRequestId: existing.booking_request_id,
+      deductionAmountInput: body.deductionAmount,
+      explicitAmountInput: body.amount,
+      reason,
+      status: REFUND_STATUS.PROCESSED,
+      admin,
+      req,
+    });
+    sendJson(res, 200, { success: true, ...result });
+  });
+
+  // Admin: create / process refund request (supports default 10% deduction or custom deductionAmount)
+  router.post('/api/payments/refunds', async (req, res) => {
+    const admin = requireRole(req, ROLES.SUPER_ADMIN);
+    const body = await readJsonBody(req);
+    const bookingRequestId = requireString(body.bookingRequestId, 'bookingRequestId');
+    const reason = requireString(body.reason, 'reason', { min: 4, max: 500 });
+    const status = body.status
+      ? requireEnum(body.status, REFUND_STATUS, 'status')
+      : REFUND_STATUS.PROCESSED;
+
+    const result = await executeRefund({
+      bookingRequestId,
+      deductionAmountInput: body.deductionAmount,
+      explicitAmountInput: body.amount,
+      reason,
+      status,
+      admin,
+      req,
+    });
+    sendJson(res, 201, { success: true, ...result });
   });
 
   // Invoice viewer (RBAC-checked)

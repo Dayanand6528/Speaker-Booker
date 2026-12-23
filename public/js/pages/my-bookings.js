@@ -101,6 +101,7 @@ export async function renderMyBookings(container, { user, query, navigate, refre
                     const canSpeakerCancelApproved = isSpeaker && b.selectedSpeakerId === user.speaker?.id && b.allocationStatus === 'CONFIRMED' && !['BOOKING_COMPLETED', 'BOOKING_CANCELLED', 'REJECTED', 'REFUNDED'].includes(b.status);
                     const canCancelOrRefund = !isSpeaker && !['REJECTED', 'REFUNDED', 'REFUND_REQUESTED', 'BOOKING_CANCELLED'].includes(b.status);
                     const canWriteReview = !isSpeaker && b.customerId === user.id && ['BOOKING_CONFIRMED', 'BOOKING_COMPLETED'].includes(b.status) && b.selectedSpeakerId && !b.hasReviewed;
+                    const prAwaitingUtr = awaitingUtrVerify && b.paymentRequest.status === 'AUTHENTICATED' && !b.paymentRequest.utrReference;
                     return `
               <div class="card">
                 <div class="flex-between">
@@ -122,13 +123,13 @@ export async function renderMyBookings(container, { user, query, navigate, refre
                 <div class="flex-between mt-2" style="padding-top:0.75rem;border-top:1px solid var(--border)">
                   <div class="text-sm text-muted">
                     ${b.selectedSpeaker ? `Allocated Speaker: <strong>${escapeHtml(b.selectedSpeaker.displayName)}</strong>` : b.preferredSpeaker ? `Preferred: ${escapeHtml(b.preferredSpeaker.displayName)} (awaiting admin allocation)` : 'Awaiting curator match'}
-                    ${awaitingUtrVerify && b.paymentRequest?.utrReference ? ` • <span class="badge badge-warning">UTR ${escapeHtml(b.paymentRequest.utrReference)} under verification</span>` : ''}
+                    ${prAwaitingUtr ? ` • <span class="badge badge-success">Payment received — Submit 12-digit UTR</span>` : awaitingUtrVerify && b.paymentRequest?.utrReference ? ` • <span class="badge badge-warning">UTR ${escapeHtml(b.paymentRequest.utrReference)} under verification</span>` : ''}
                   </div>
                   <div class="flex-gap">
                     ${canRespondSpeaker ? `<button type="button" class="btn btn-success btn-sm" data-alloc-decision="CONFIRMED" data-id="${escapeHtml(b.id)}">Accept</button><button type="button" class="btn btn-danger btn-sm" data-alloc-decision="DECLINED" data-id="${escapeHtml(b.id)}">Decline</button>` : ''}
                     ${canSpeakerCancelApproved ? `<button type="button" class="btn btn-danger btn-sm" data-sp-cancel="${escapeHtml(b.id)}" data-ref="${escapeHtml(b.reference)}" data-fee="${escapeHtml(b.agreedAmount || b.finalAmount || paySettings?.hourlyRate || 0)}">Cancel (10% Fine)</button>` : ''}
                     ${needsPayment && !isSpeaker ? `<button type="button" class="btn btn-primary btn-sm" data-pay="${escapeHtml(b.id)}">Pay ${formatCurrency(b.paymentRequest.amount, b.currency)}</button>` : ''}
-                    ${awaitingUtrVerify && !isSpeaker ? `<button type="button" class="btn btn-secondary btn-sm" data-pay="${escapeHtml(b.id)}">View QR / Update UTR</button>` : ''}
+                    ${awaitingUtrVerify && !isSpeaker ? `<button type="button" class="btn ${prAwaitingUtr ? 'btn-primary' : 'btn-secondary'} btn-sm" data-pay="${escapeHtml(b.id)}">${prAwaitingUtr ? 'Submit UTR' : 'View QR / Update UTR'}</button>` : ''}
                     ${b.invoice ? `<a href="/invoices/${escapeHtml(b.invoice.number)}" class="btn btn-secondary btn-sm" data-link>Invoice</a>` : ''}
                     ${canWriteReview ? `<button type="button" class="btn btn-primary btn-sm" data-review-booking="${escapeHtml(b.id)}" data-sp-name="${escapeHtml(b.selectedSpeaker?.displayName || 'Speaker')}">Write Review</button>` : ''}
                     ${!isSpeaker && b.hasReviewed ? `<span class="badge badge-success">Reviewed</span>` : ''}
@@ -205,9 +206,17 @@ export async function renderMyBookings(container, { user, query, navigate, refre
                 <div class="kv-item"><span>Order ID</span><strong style="font-size:0.8rem">${escapeHtml(order.id)}</strong></div>
               </div>
 
+              <div id="rzp-realtime-banner" class="alert alert-success mb-2 ${order.paymentReceived ? '' : 'hidden'}" style="border-width:2px">
+                <div style="font-weight:700;font-size:0.95rem;margin-bottom:0.2rem">&#10003; Payment Completed in Real-Time!</div>
+                <div class="text-sm" id="rzp-realtime-detail">
+                  ${order.razorpayPaymentId ? `Payment ID: <code>${escapeHtml(order.razorpayPaymentId)}</code> received on Razorpay. ` : 'Your payment has been received. '}
+                  Please submit your <strong>12-digit UPI UTR / RRN number</strong> below so our Admin can verify it against Razorpay and confirm your booking.
+                </div>
+              </div>
+
               ${
                 !order.isSandbox
-                  ? `<div class="card mb-2" style="padding:1rem">
+                  ? `<div class="card mb-2 ${order.paymentReceived ? 'hidden' : ''}" id="rzp-pay-card" style="padding:1rem">
                       <div class="flex-between mb-1">
                         <strong style="font-size:0.94rem">Pay via Razorpay (UPI, Cards, Net Banking)</strong>
                       </div>
@@ -217,7 +226,7 @@ export async function renderMyBookings(container, { user, query, navigate, refre
                   : ''
               }
 
-              <div class="card mb-2" style="text-align:center;padding:1.15rem;background:#fff;color:#0f172a;border:1px solid var(--border)">
+              <div class="card mb-2 ${order.paymentReceived ? 'hidden' : ''}" id="rzp-qr-card" style="text-align:center;padding:1.15rem;background:#fff;color:#0f172a;border:1px solid var(--border)">
                 <img src="${escapeHtml(order.qrUrl || '/images/payment-qr.jpg')}" alt="BHIM UPI Razorpay QR — DAYANAND GUPTA Speaker Booker" style="max-width:240px;width:100%;height:auto;border-radius:12px;margin:0 auto;display:block" />
                 <div style="font-weight:700;margin-top:0.65rem;font-size:0.95rem">DAYANAND GUPTA — Speaker Booker</div>
                 <div style="font-size:0.78rem;color:#475569">Scan with Google Pay, PhonePe, Paytm, or any BHIM UPI app</div>
@@ -228,7 +237,7 @@ export async function renderMyBookings(container, { user, query, navigate, refre
               </div>
 
               <form id="utr-submit-form" class="modal-section" style="padding-top:0">
-                <label for="utr-input" style="font-weight:600;font-size:0.86rem;display:block;margin-bottom:0.35rem">Already paid via QR? Submit 12-Digit UPI UTR / RRN Number</label>
+                <label for="utr-input" id="utr-form-label" style="font-weight:600;font-size:0.86rem;display:block;margin-bottom:0.35rem">${order.paymentReceived ? 'Step 2 — Submit Your 12-Digit UPI UTR / RRN Number' : 'Already paid via QR? Submit 12-Digit UPI UTR / RRN Number'}</label>
                 <div class="flex-gap">
                   <input id="utr-input" class="input" type="text" inputmode="numeric" pattern="\\d{12}" minlength="12" maxlength="12" required placeholder="Exactly 12 digits (e.g. 412345678901)" value="${escapeHtml(order.utrReference || '')}" style="flex:1" />
                   <button type="submit" class="btn btn-primary btn-sm" id="utr-submit-btn">Submit UTR</button>
@@ -245,7 +254,63 @@ export async function renderMyBookings(container, { user, query, navigate, refre
                   : ''
               }
             `,
-            onMount: (_root, close) => {
+            onMount: (root, close) => {
+              let pollTimer = null;
+              const stopPolling = () => {
+                if (pollTimer) {
+                  clearInterval(pollTimer);
+                  pollTimer = null;
+                }
+              };
+
+              const revealPaymentDoneAskUtr = (payId, methodLabel) => {
+                const banner = root.querySelector('#rzp-realtime-banner');
+                const detail = root.querySelector('#rzp-realtime-detail');
+                const payCard = root.querySelector('#rzp-pay-card');
+                const qrCard = root.querySelector('#rzp-qr-card');
+                const utrLabel = root.querySelector('#utr-form-label');
+                const utrField = root.querySelector('#utr-input');
+                if (banner) banner.classList.remove('hidden');
+                if (detail) {
+                  const meta = [
+                    payId ? `Payment ID: <code>${escapeHtml(payId)}</code>` : '',
+                    methodLabel ? `Method: <strong>${escapeHtml(String(methodLabel).toUpperCase())}</strong>` : '',
+                  ].filter(Boolean).join(' • ');
+                  detail.innerHTML = `${meta ? `${meta} received in real-time. ` : 'Payment received in real-time. '}Now enter your <strong>12-digit UPI UTR / RRN number</strong> below so our Admin can match it against Razorpay and confirm your booking.`;
+                }
+                payCard?.classList.add('hidden');
+                qrCard?.classList.add('hidden');
+                if (utrLabel) utrLabel.textContent = 'Step 2 — Submit Your 12-Digit UPI UTR / RRN Number';
+                utrField?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                utrField?.focus();
+              };
+
+              // Live real-time polling while payment modal is open (detects UPI QR & checkout completions automatically)
+              if (!order.paymentReceived && !order.isSandbox) {
+                pollTimer = setInterval(async () => {
+                  if (!document.getElementById('utr-submit-form')) {
+                    stopPolling();
+                    return;
+                  }
+                  try {
+                    const live = await api.get(`/api/payments/${encodeURIComponent(bookingId)}/live-status`);
+                    if (live?.paymentReceived && live.paymentStatus !== 'CAPTURED') {
+                      stopPolling();
+                      revealPaymentDoneAskUtr(live.razorpayPaymentId, live.livePayment?.method);
+                      showToast('Payment detected in real-time! Please submit your 12-digit UTR below.', 'success');
+                    } else if (live?.paymentStatus === 'CAPTURED') {
+                      stopPolling();
+                      close();
+                      showToast('Payment verified and captured!', 'success');
+                      await refreshAuth();
+                      render();
+                    }
+                  } catch {
+                    // Ignore transient polling blips
+                  }
+                }, 4000);
+              }
+
               document.getElementById('rzp-live-btn')?.addEventListener('click', async (ev) => {
                 const payBtn = ev.currentTarget;
                 payBtn.disabled = true;
@@ -269,17 +334,17 @@ export async function renderMyBookings(container, { user, query, navigate, refre
                       },
                     },
                     handler: async (resp) => {
-                      payBtn.textContent = 'Verifying payment…';
+                      payBtn.textContent = 'Confirming receipt…';
                       try {
-                        await api.post('/api/payments/verify', {
+                        const vr = await api.post('/api/payments/verify', {
                           razorpayOrderId: resp.razorpay_order_id,
                           razorpayPaymentId: resp.razorpay_payment_id,
                           razorpaySignature: resp.razorpay_signature,
+                          awaitUtrVerification: true,
                         });
-                        close();
-                        showToast('Payment verified server-side! Awaiting final Admin confirmation.', 'success');
-                        await refreshAuth();
-                        render();
+                        stopPolling();
+                        revealPaymentDoneAskUtr(vr.razorpayPaymentId || resp.razorpay_payment_id, vr.razorpayPayment?.method);
+                        showToast('Payment received! Now submit your 12-digit UTR number.', 'success');
                       } catch (verifyErr) {
                         showToast(verifyErr.message || 'Payment verification failed', 'error');
                         payBtn.disabled = false;
@@ -319,6 +384,7 @@ export async function renderMyBookings(container, { user, query, navigate, refre
                   const res = await api.post(`/api/payments/${encodeURIComponent(bookingId)}/submit-utr`, {
                     utrReference: utrVal,
                   });
+                  stopPolling();
                   close();
                   showToast(res.message || 'UTR submitted for Admin verification!', 'success');
                   await refreshAuth();
