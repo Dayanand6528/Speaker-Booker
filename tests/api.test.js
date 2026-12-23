@@ -36,10 +36,14 @@ async function req(urlPath, { method = 'GET', body, token, headers = {} } = {}) 
 }
 
 before(async () => {
-  // Never hit live Brevo SMTP from automated tests when local .env exists
+  // Never hit live Brevo SMTP or live Razorpay API from automated tests when local .env exists
   config.isEmailConfigured = false;
   config.smtpUser = '';
   config.smtpPass = '';
+  config.isRazorpayLive = false;
+  config.razorpayKeyId = '';
+  config.razorpayKeySecret = 'sandbox-razorpay-secret';
+  config.razorpayWebhookSecret = 'sandbox-webhook-secret';
   tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-test-'));
   const dbPath = path.join(tempDir, 'test.db');
   server = createServer({ dbPath, autoSeed: true, quiet: true });

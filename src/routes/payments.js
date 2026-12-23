@@ -433,6 +433,24 @@ export function registerPaymentRoutes(router) {
       throw new AppError(400, 'Payment has already been captured');
     }
 
+    let activePr = pr;
+    // Upgrade legacy sandbox orders automatically when live Razorpay keys are configured
+    if (config.isRazorpayLive && (pr.is_sandbox || String(pr.razorpay_order_id || '').startsWith('order_SB_'))) {
+      const liveOrder = await createRazorpayOrderRemote({
+        amount: Number(pr.amount),
+        currency: pr.currency || 'INR',
+        receipt: pr.invoice_number,
+        notes: { bookingRequestId, reference: booking.reference },
+      });
+      const upgradeTs = nowIso();
+      db.prepare(`
+        UPDATE payment_requests
+        SET razorpay_order_id = ?, razorpay_key_id = ?, is_sandbox = 0, updated_at = ?
+        WHERE id = ?
+      `).run(liveOrder.id, config.razorpayKeyId, upgradeTs, pr.id);
+      activePr = db.prepare('SELECT * FROM payment_requests WHERE id = ?').get(pr.id);
+    }
+
     const now = nowIso();
     if (booking.status === BOOKING_STATUS.PAYMENT_REQUESTED) {
       runInTransaction((tx) => {
@@ -451,19 +469,30 @@ export function registerPaymentRoutes(router) {
       });
     }
 
+    const customerRow = db.prepare('SELECT full_name AS fullName, email, phone FROM profiles WHERE id = ?').get(booking.customer_id);
+    const customerPhone = customerRow ? decryptField(customerRow.phone, { table: 'profiles', column: 'phone' }) : null;
+
     sendJson(res, 200, {
       success: true,
       order: {
-        id: pr.razorpay_order_id,
-        amount: Math.round(Number(pr.amount) * 100),
-        amountRupees: Number(pr.amount),
-        currency: pr.currency,
-        invoiceNumber: pr.invoice_number,
-        utrReference: decryptField(pr.utr_reference, { table: 'payment_requests', column: 'utr_reference' }) || null,
-        utrSubmittedAt: pr.utr_submitted_at || null,
+        id: activePr.razorpay_order_id,
+        amount: Math.round(Number(activePr.amount) * 100),
+        amountRupees: Number(activePr.amount),
+        currency: activePr.currency,
+        invoiceNumber: activePr.invoice_number,
+        eventName: booking.event_name,
+        utrReference: decryptField(activePr.utr_reference, { table: 'payment_requests', column: 'utr_reference' }) || null,
+        utrSubmittedAt: activePr.utr_submitted_at || null,
         qrUrl: '/images/payment-qr.jpg',
         keyId: config.isRazorpayLive ? config.razorpayKeyId : 'sandbox_key',
-        isSandbox: Boolean(pr.is_sandbox || !config.isRazorpayLive),
+        isSandbox: Boolean(activePr.is_sandbox || !config.isRazorpayLive),
+        prefill: customerRow
+          ? {
+              name: customerRow.fullName || '',
+              email: customerRow.email || '',
+              contact: customerPhone || '',
+            }
+          : null,
       },
     });
   });

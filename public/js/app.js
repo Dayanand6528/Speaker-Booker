@@ -20,6 +20,8 @@ import { renderLegalPage } from './pages/legal.js';
 const appEl = document.getElementById('app');
 const authControlsEl = document.getElementById('auth-controls');
 const hamburgerBtn = document.getElementById('hamburger-btn');
+const cmdTrigger = document.getElementById('cmd-trigger');
+const themeToggleBtn = document.getElementById('theme-toggle');
 const footerCmdBtn = document.getElementById('footer-cmd-btn');
 
 let currentUser = null;
@@ -45,6 +47,11 @@ function applyTheme(rawTheme) {
   try { localStorage.setItem('sb_theme', theme); } catch { /* ignore */ }
   const nextLabel = theme === 'dark' ? 'Switch to Lemon Light theme' : 'Switch to Dark theme';
   const themeText = theme === 'dark' ? 'Dark' : 'Lemon Light';
+  if (themeToggleBtn) {
+    themeToggleBtn.innerHTML = theme === 'dark' ? icons.sun : icons.moon;
+    themeToggleBtn.setAttribute('title', nextLabel);
+    themeToggleBtn.setAttribute('aria-label', nextLabel);
+  }
   if (footerThemeLabel) footerThemeLabel.textContent = themeText;
   if (footerThemeToggle) footerThemeToggle.setAttribute('aria-label', nextLabel);
   const dashThemeBtn = document.getElementById('dash-theme-toggle');
@@ -66,6 +73,7 @@ function toggleTheme() {
   applyTheme(next);
 }
 applyTheme(safeReadTheme() || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+themeToggleBtn?.addEventListener('click', toggleTheme);
 footerThemeToggle?.addEventListener('click', toggleTheme);
 footerTopBtn?.addEventListener('click', () => {
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -171,16 +179,12 @@ function openLeftNav() {
           ${
             currentUser
               ? `
-            <div class="left-nav-menu-status">
-              <span class="live-status-dot" aria-hidden="true"></span>
-              <span>Signed in &bull; Active session</span>
-            </div>
             <a href="/my-bookings?tab=profile" class="left-nav-link" data-lnav data-link><span>Profile Details</span></a>
             <a href="/my-bookings?tab=profile#security" class="left-nav-link" data-lnav data-link><span>Security</span></a>
             <button type="button" class="left-nav-link" id="lnav-logout" style="color:var(--danger)"><span>Sign Out</span></button>
           `
               : `
-            <a href="/auth/login" class="left-nav-link" data-lnav data-link><span>Sign In</span></a>
+            <a href="/auth/login" class="left-nav-link" data-lnav data-link><span>Sign In / Sign Up</span></a>
           `
           }
         </div>
@@ -248,6 +252,7 @@ hamburgerBtn.addEventListener('click', openLeftNav);
 
 // Global Command Palette (Ctrl+K / Cmd+K)
 const launchCmd = () => openCommandPalette({ navigate, user: currentUser, toggleTheme });
+cmdTrigger?.addEventListener('click', launchCmd);
 footerCmdBtn?.addEventListener('click', launchCmd);
 window.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -270,7 +275,7 @@ async function refreshAuth() {
 function renderHeaderAuth() {
   if (!currentUser) {
     authControlsEl.innerHTML = `
-      <a href="/auth/login" class="btn btn-primary btn-sm" data-link>Sign In</a>
+      <a href="/auth/login" class="btn btn-primary btn-sm" data-link>Sign In / Sign Up</a>
     `;
     return;
   }
@@ -283,7 +288,6 @@ function renderHeaderAuth() {
     <button type="button" class="user-menu-btn" id="user-menu-btn" aria-label="Account menu" aria-expanded="false" title="${escapeHtml(currentUser.fullName)}">
       ${currentUser.avatarUrl ? `<img src="${escapeHtml(currentUser.avatarUrl)}" alt="${escapeHtml(currentUser.fullName)}" style="width:22px;height:22px;border-radius:50%;object-fit:cover;border:1px solid var(--border)" />` : icons.user}
       <span class="user-menu-label">${escapeHtml(firstName)}</span>
-      <span class="live-status-dot" aria-hidden="true"></span>
     </button>
     <div id="user-dropdown-mount"></div>
   `;
@@ -307,10 +311,6 @@ function renderHeaderAuth() {
           <div class="flex-gap mt-1">
             <span class="badge badge-accent">${escapeHtml(roleLabel(currentUser.role))}</span>
           </div>
-        </div>
-        <div class="user-dropdown-status">
-          <span class="live-status-dot" aria-hidden="true"></span>
-          <span>Signed in &bull; Active session</span>
         </div>
         <div class="user-dropdown-actions">
           <a href="/my-bookings" class="user-dropdown-item" data-user-nav data-link>My Bookings &amp; Profile</a>

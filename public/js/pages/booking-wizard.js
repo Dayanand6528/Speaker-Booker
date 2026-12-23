@@ -19,7 +19,7 @@ export async function renderBookingWizard(container, { query, user, refreshAuth 
             Only verified users can submit speaker booking requests. Sign in (or switch to Sign Up inside the login screen) and we’ll bring you right back to this request form.
           </p>
           <div class="flex-gap" style="justify-content:center">
-            <a href="/auth/login?next=${encodeURIComponent(currentUrl)}" class="btn btn-primary btn-lg" data-link>Sign In</a>
+            <a href="/auth/login?next=${encodeURIComponent(currentUrl)}" class="btn btn-primary btn-lg" data-link>Sign In / Sign Up</a>
           </div>
           <p class="text-subtle text-sm mt-2" style="margin-bottom:0">
             Still exploring? <a href="/speakers" class="btn-link" data-link>Browse public speaker profiles</a> without signing in.

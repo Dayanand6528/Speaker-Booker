@@ -173,19 +173,52 @@ export async function renderMyBookings(container, { user, query, navigate, refre
         });
       });
 
+      const loadRazorpaySdk = () =>
+        new Promise((resolve, reject) => {
+          if (window.Razorpay) {
+            resolve(window.Razorpay);
+            return;
+          }
+          const script = document.createElement('script');
+          script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+          script.async = true;
+          script.onload = () => (window.Razorpay ? resolve(window.Razorpay) : reject(new Error('Razorpay Checkout failed to initialize')));
+          script.onerror = () => reject(new Error('Could not load Razorpay Checkout. Check your connection or use UPI QR below.'));
+          document.head.appendChild(script);
+        });
+
       body.querySelectorAll('[data-pay]').forEach((btn) => {
         btn.addEventListener('click', async () => {
           const bookingId = btn.dataset.pay;
-          const orderRes = await api.post('/api/payments/order', { bookingRequestId: bookingId });
+          let orderRes;
+          try {
+            orderRes = await api.post('/api/payments/order', { bookingRequestId: bookingId });
+          } catch (err) {
+            showToast(err.message || 'Unable to initialize payment order', 'error');
+            return;
+          }
           const order = orderRes.order;
           openModal({
-            title: `Scan QR & Complete Payment — ${order.invoiceNumber}`,
+            title: `${order.isSandbox ? 'Scan QR & Complete Payment' : 'Secure Payment'} — ${order.invoiceNumber}`,
             bodyHtml: `
               <div class="kv-grid mb-2">
                 <div class="kv-item"><span>Amount Due</span><strong style="color:var(--accent);font-size:1.15rem">${formatCurrency(order.amountRupees, order.currency)}</strong></div>
                 <div class="kv-item"><span>Invoice</span><strong>${escapeHtml(order.invoiceNumber)}</strong></div>
                 <div class="kv-item"><span>Order ID</span><strong style="font-size:0.8rem">${escapeHtml(order.id)}</strong></div>
               </div>
+
+              ${
+                !order.isSandbox
+                  ? `<div class="card mb-2" style="padding:1rem">
+                      <div class="flex-between mb-1">
+                        <strong style="font-size:0.94rem">Pay via Razorpay (UPI, Cards, Net Banking)</strong>
+                        <span class="badge badge-success">LIVE</span>
+                      </div>
+                      <p class="text-subtle text-sm" style="margin:0 0 0.75rem">Encrypted checkout verified server-side via HMAC-SHA256 signature &amp; webhook before Admin confirmation.</p>
+                      <button type="button" class="btn btn-primary" style="width:100%" id="rzp-live-btn">Pay ${formatCurrency(order.amountRupees, order.currency)} with Razorpay</button>
+                    </div>`
+                  : ''
+              }
 
               <div class="card mb-2" style="text-align:center;padding:1.15rem;background:#fff;color:#0f172a;border:1px solid var(--border)">
                 <img src="${escapeHtml(order.qrUrl || '/images/payment-qr.jpg')}" alt="BHIM UPI Razorpay QR — DAYANAND GUPTA Speaker Booker" style="max-width:240px;width:100%;height:auto;border-radius:12px;margin:0 auto;display:block" />
@@ -194,7 +227,7 @@ export async function renderMyBookings(container, { user, query, navigate, refre
               </div>
 
               <div class="alert alert-warning text-sm mb-2">
-                <strong>Policy Note:</strong> After payment, your booking moves to <em>Payment Verification</em> until our Admin confirms bank receipt. Cancelling after payment carries a <strong>10% cancellation fee deduction</strong> (90% refundable).
+                <strong>Policy Note:</strong> After payment verification, our Admin issues final booking confirmation and invoice. Cancelling after payment carries a <strong>10% cancellation fee deduction</strong> (90% refundable).
               </div>
 
               <form id="utr-submit-form" class="modal-section" style="padding-top:0">
@@ -217,6 +250,61 @@ export async function renderMyBookings(container, { user, query, navigate, refre
               }
             `,
             onMount: (_root, close) => {
+              document.getElementById('rzp-live-btn')?.addEventListener('click', async (ev) => {
+                const payBtn = ev.currentTarget;
+                payBtn.disabled = true;
+                payBtn.textContent = 'Opening Razorpay…';
+                try {
+                  const Razorpay = await loadRazorpaySdk();
+                  const rzp = new Razorpay({
+                    key: order.keyId,
+                    amount: order.amount,
+                    currency: order.currency || 'INR',
+                    name: 'Speaker Booker',
+                    description: `${order.eventName || 'Speaker Booking'} (${order.invoiceNumber})`,
+                    order_id: order.id,
+                    prefill: order.prefill || {},
+                    notes: { bookingRequestId: bookingId, invoiceNumber: order.invoiceNumber },
+                    theme: { color: document.documentElement.getAttribute('data-theme') === 'dark' ? '#f97316' : '#ca9a00' },
+                    modal: {
+                      ondismiss: () => {
+                        payBtn.disabled = false;
+                        payBtn.textContent = `Pay ${formatCurrency(order.amountRupees, order.currency)} with Razorpay`;
+                      },
+                    },
+                    handler: async (resp) => {
+                      payBtn.textContent = 'Verifying payment…';
+                      try {
+                        await api.post('/api/payments/verify', {
+                          razorpayOrderId: resp.razorpay_order_id,
+                          razorpayPaymentId: resp.razorpay_payment_id,
+                          razorpaySignature: resp.razorpay_signature,
+                        });
+                        close();
+                        showToast('Payment verified server-side! Awaiting final Admin confirmation.', 'success');
+                        await refreshAuth();
+                        render();
+                      } catch (verifyErr) {
+                        showToast(verifyErr.message || 'Payment verification failed', 'error');
+                        payBtn.disabled = false;
+                        payBtn.textContent = `Pay ${formatCurrency(order.amountRupees, order.currency)} with Razorpay`;
+                      }
+                    },
+                  });
+                  rzp.on('payment.failed', (failEv) => {
+                    const desc = failEv?.error?.description || 'Payment failed or was declined.';
+                    showToast(desc, 'error');
+                    payBtn.disabled = false;
+                    payBtn.textContent = `Pay ${formatCurrency(order.amountRupees, order.currency)} with Razorpay`;
+                  });
+                  rzp.open();
+                } catch (sdkErr) {
+                  showToast(sdkErr.message || 'Unable to launch Razorpay Checkout', 'error');
+                  payBtn.disabled = false;
+                  payBtn.textContent = `Pay ${formatCurrency(order.amountRupees, order.currency)} with Razorpay`;
+                }
+              });
+
               const utrInput = document.getElementById('utr-input');
               utrInput?.addEventListener('input', () => {
                 utrInput.value = utrInput.value.replace(/\D/g, '').slice(0, 12);

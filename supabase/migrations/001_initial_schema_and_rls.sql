@@ -6,40 +6,6 @@
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
--- Helper: checks whether the authenticated Supabase user holds active SUPER_ADMIN role.
-CREATE OR REPLACE FUNCTION public.is_super_admin()
-RETURNS BOOLEAN
-LANGUAGE sql
-STABLE
-SECURITY DEFINER
-SET search_path = public, pg_temp
-AS $$
-  SELECT EXISTS (
-    SELECT 1
-    FROM public.profiles p
-    JOIN public.user_roles ur ON ur.profile_id = p.id
-    WHERE p.supabase_user_id = auth.uid()
-      AND ur.role = 'SUPER_ADMIN'
-      AND ur.is_active = true
-      AND p.user_status = 'ACTIVE'
-  );
-$$;
-REVOKE ALL ON FUNCTION public.is_super_admin() FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.is_super_admin() TO authenticated;
-
--- Helper: resolves current user's internal profile.id
-CREATE OR REPLACE FUNCTION public.current_profile_id()
-RETURNS UUID
-LANGUAGE sql
-STABLE
-SECURITY DEFINER
-SET search_path = public, pg_temp
-AS $$
-  SELECT id FROM public.profiles WHERE supabase_user_id = auth.uid() AND user_status = 'ACTIVE' LIMIT 1;
-$$;
-REVOKE ALL ON FUNCTION public.current_profile_id() FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.current_profile_id() TO authenticated;
-
 -- 1. profiles
 CREATE TABLE IF NOT EXISTS public.profiles (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -75,6 +41,40 @@ CREATE TABLE IF NOT EXISTS public.user_roles (
   revoked_at TIMESTAMPTZ,
   UNIQUE(profile_id, role)
 );
+
+-- Helper: checks whether the authenticated Supabase user holds active SUPER_ADMIN role.
+CREATE OR REPLACE FUNCTION public.is_super_admin()
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.profiles p
+    JOIN public.user_roles ur ON ur.profile_id = p.id
+    WHERE p.supabase_user_id = auth.uid()
+      AND ur.role = 'SUPER_ADMIN'
+      AND ur.is_active = true
+      AND p.user_status = 'ACTIVE'
+  );
+$$;
+REVOKE ALL ON FUNCTION public.is_super_admin() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.is_super_admin() TO authenticated;
+
+-- Helper: resolves current user's internal profile.id
+CREATE OR REPLACE FUNCTION public.current_profile_id()
+RETURNS UUID
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT id FROM public.profiles WHERE supabase_user_id = auth.uid() AND user_status = 'ACTIVE' LIMIT 1;
+$$;
+REVOKE ALL ON FUNCTION public.current_profile_id() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.current_profile_id() TO authenticated;
 
 -- 3. speakers (private columns locked behind RLS; public reads go through public_speakers view)
 CREATE TABLE IF NOT EXISTS public.speakers (

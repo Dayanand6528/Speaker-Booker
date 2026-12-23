@@ -729,30 +729,112 @@ code {
 }
 .segmented button.active { background: var(--bg-elevated); color: var(--text); box-shadow: var(--shadow-sm); }
 
-/* Workflow Steps */
-.workflow-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 0.85rem; }
+/* Workflow Steps — Elevated animated cards on hover */
+.workflow-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 0.95rem;
+  perspective: 1100px;
+}
 .workflow-step {
+  position: relative;
+  overflow: hidden;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 1.15rem;
-  transition: transform 0.15s ease, border-color 0.15s ease;
+  padding: 1.25rem;
+  box-shadow: var(--shadow-sm);
+  will-change: transform, box-shadow;
+  transform: translate3d(0, 0, 0);
+  transition:
+    transform 0.42s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.42s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.3s ease,
+    background 0.3s ease;
 }
-.workflow-step:hover { transform: translateY(-2px); border-color: var(--accent); }
+.workflow-step::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: linear-gradient(90deg, var(--hero-grad-from) 0%, var(--hero-grad-to) 100%);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+  z-index: 2;
+}
+.workflow-step::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 85% 0%, color-mix(in srgb, var(--accent) 20%, transparent) 0%, transparent 58%);
+  opacity: 0;
+  transform: scale(0.92);
+  transition: opacity 0.4s ease, transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+  z-index: 0;
+}
+.workflow-step > * {
+  position: relative;
+  z-index: 1;
+}
+.workflow-step:hover,
+.workflow-step:focus-within {
+  transform: translate3d(0, -10px, 0) scale(1.022);
+  border-color: color-mix(in srgb, var(--accent) 68%, transparent);
+  box-shadow:
+    0 20px 38px -12px rgba(0, 0, 0, 0.28),
+    0 0 0 1px color-mix(in srgb, var(--accent) 32%, transparent),
+    0 10px 24px -10px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.workflow-step:hover::before,
+.workflow-step:focus-within::before {
+  transform: scaleX(1);
+}
+.workflow-step:hover::after,
+.workflow-step:focus-within::after {
+  opacity: 1;
+  transform: scale(1);
+}
 .workflow-num {
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   border-radius: 50%;
   background: var(--accent-soft);
   color: var(--accent);
   display: grid;
   place-items: center;
-  font-size: 0.8rem;
+  font-size: 0.82rem;
   font-weight: 700;
-  margin-bottom: 0.65rem;
+  margin-bottom: 0.75rem;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 20%, transparent);
+  transition:
+    transform 0.42s cubic-bezier(0.22, 1, 0.36, 1),
+    background 0.32s ease,
+    color 0.32s ease,
+    box-shadow 0.35s ease;
 }
-.workflow-step h4 { margin: 0 0 0.25rem; font-size: 0.94rem; }
-.workflow-step p { margin: 0; font-size: 0.82rem; color: var(--text-muted); }
+.workflow-step:hover .workflow-num,
+.workflow-step:focus-within .workflow-num {
+  transform: translateY(-3px) scale(1.14) rotate(-6deg);
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-ink);
+  box-shadow: 0 6px 16px var(--btn-primary-shadow);
+}
+.workflow-step h4 {
+  margin: 0 0 0.3rem;
+  font-size: 0.95rem;
+  transition: color 0.28s ease, transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.workflow-step:hover h4,
+.workflow-step:focus-within h4 {
+  color: var(--accent);
+  transform: translateX(2px);
+}
+.workflow-step p { margin: 0; font-size: 0.82rem; color: var(--text-muted); transition: color 0.28s ease; }
+.workflow-step:hover p { color: var(--text); }
 
 /* Calendar Widget */
 .calendar-header {
@@ -2007,11 +2089,11 @@ body.scroll-locked {
 }
 
 @media (max-width: 480px) {
-  .brand { font-size: 0.96rem; }
-  .hamburger-btn, .icon-btn { width: 34px; height: 34px; }
-  .hamburger-btn.hamburger-merged { width: 40px; height: 40px; border-radius: 11px; }
-  .hamburger-btn.hamburger-merged .ham-merged-svg { width: 34px; height: 34px; }
-  .auth-controls .btn-sm { padding: 0.38rem 0.72rem; font-size: 0.82rem; }
+  .brand { font-size: 0.9rem; }
+  .hamburger-btn, .icon-btn, .cmd-trigger { width: 32px; height: 32px; }
+  .hamburger-btn.hamburger-merged { width: 38px; height: 38px; border-radius: 11px; }
+  .hamburger-btn.hamburger-merged .ham-merged-svg { width: 32px; height: 32px; }
+  .auth-controls .btn-sm { padding: 0.34rem 0.52rem; font-size: 0.74rem; white-space: nowrap; }
   .oauth-grid, .wizard-kv-grid { grid-template-columns: 1fr; }
   .footer-cta-row .btn { flex: 1 1 140px; }
   .auth-form-side, .auth-brand-side { padding: 1.3rem; }
@@ -2019,8 +2101,15 @@ body.scroll-locked {
 }
 
 @media (max-width: 359px) {
-  .brand { font-size: 0.9rem; }
-  .auth-controls .btn-sm { padding: 0.36rem 0.62rem; font-size: 0.78rem; }
+  .container { padding-left: 0.55rem; padding-right: 0.55rem; }
+  .header-inner { gap: 0.3rem; }
+  .header-left { gap: 0.32rem; }
+  .header-actions { gap: 0.25rem; }
+  .brand { font-size: 0.8rem; }
+  .icon-btn, .cmd-trigger { width: 29px; height: 29px; }
+  .hamburger-btn.hamburger-merged { width: 34px; height: 34px; }
+  .hamburger-btn.hamburger-merged .ham-merged-svg { width: 28px; height: 28px; }
+  .auth-controls .btn-sm { padding: 0.3rem 0.42rem; font-size: 0.69rem; }
 }
 
 /* Theme-matched custom scrollbars (Light & Dark modes) */

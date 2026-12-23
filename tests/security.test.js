@@ -40,6 +40,10 @@ before(async () => {
   config.isGithubDirectOAuthConfigured = false;
   config.githubClientId = '';
   config.githubClientSecret = '';
+  config.isRazorpayLive = false;
+  config.razorpayKeyId = '';
+  config.razorpayKeySecret = 'sandbox-razorpay-secret';
+  config.razorpayWebhookSecret = 'sandbox-webhook-secret';
   resetRateLimits();
   tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-sec-'));
   server = createServer({ dbPath: path.join(tempDir, 'sec.db'), autoSeed: true, quiet: true });

@@ -340,7 +340,7 @@ export async function openCommandPalette({ navigate, user, toggleTheme }) {
     ...(user
       ? [{ group: 'Pages', label: 'My Bookings', sub: 'Track requests, payments & invoices', action: () => navigate('/my-bookings') }]
       : [
-          { group: 'Pages', label: 'Sign In', sub: 'Access bookings, Admin Console, or switch to Sign Up', action: () => navigate('/auth/login') },
+          { group: 'Pages', label: 'Sign In / Sign Up', sub: 'Access bookings, Admin Console, or create an account', action: () => navigate('/auth/login') },
         ]),
     ...(user?.roles?.includes('SUPER_ADMIN')
       ? [{ group: 'Pages', label: 'Admin Console', sub: 'Kanban pipeline, analytics & speaker curation', action: () => navigate('/dashboard') }]
