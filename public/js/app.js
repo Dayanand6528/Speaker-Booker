@@ -256,9 +256,12 @@ async function refreshAuth() {
   try {
     const res = await api.get('/api/auth/me');
     currentUser = res.user;
-  } catch {
-    api.setAuthToken(null);
-    currentUser = null;
+  } catch (err) {
+    // Only clear the session on an explicit 401 — never log users out on transient network/5xx blips
+    if (err?.status === 401) {
+      api.setAuthToken(null);
+      currentUser = null;
+    }
   }
   renderHeaderAuth();
 }

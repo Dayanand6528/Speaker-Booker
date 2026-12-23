@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
 import { getDb, closeDb } from './db/database.js';
 import { seedDatabase } from './db/seed.js';
+import { ensurePgReady, flushSyncOutbox, isPgSyncEnabled, pullSyncDelta } from './db/pg-sync.js';
+import { closePgPool } from './db/pg-client.js';
 import { AppError, createRouter, getClientIp, sendHtml, sendJson, serveStaticFile } from './utils/http.js';
 import { assertSameOriginIfCookieAuth, checkRateLimit } from './utils/security.js';
 import { registerAuthRoutes } from './routes/auth.js';
@@ -35,7 +37,7 @@ export function buildRouter() {
 
 export function createServer({ dbPath = config.dbPath, autoSeed = config.autoSeed, quiet = false } = {}) {
   getDb(dbPath);
-  if (autoSeed) {
+  if (autoSeed && !isPgSyncEnabled()) {
     const seedRes = seedDatabase({ force: false });
     if (seedRes.seeded && !quiet) {
       console.log(`[db] Seeded sample data (${seedRes.speakers} speakers, ${seedRes.bookings} bookings)`);
@@ -67,6 +69,10 @@ export function createServer({ dbPath = config.dbPath, autoSeed = config.autoSee
     try {
       // 1. API Routes
       if (pathname.startsWith('/api/')) {
+        if (isPgSyncEnabled()) {
+          await ensurePgReady();
+          await pullSyncDelta();
+        }
         const ip = getClientIp(req);
         if (pathname !== '/api/health') {
           checkRateLimit(`api:${ip}`, { max: 240, windowMs: 60_000, db: getDb(), ip, path: pathname });
@@ -78,7 +84,64 @@ export function createServer({ dbPath = config.dbPath, autoSeed = config.autoSee
           sendJson(res, 404, { error: `API endpoint not found: ${method} ${pathname}` });
           return;
         }
-        await match.handler(req, res, { params: match.params, query: parsedUrl.searchParams });
+        const shouldFlushOutbox =
+          isPgSyncEnabled() &&
+          (method !== 'GET' && method !== 'HEAD' || pathname === '/api/auth/oauth/github/callback');
+        if (shouldFlushOutbox) {
+          // Buffer response headers/body until durable Postgres commit succeeds so clients
+          // never receive 200/201/Set-Cookie before their account or update is persisted!
+          let capturedStatus = null;
+          let capturedHeaders = null;
+          const capturedChunks = [];
+          const origWriteHead = res.writeHead.bind(res);
+          const origWrite = res.write.bind(res);
+          const origEnd = res.end.bind(res);
+          res.writeHead = (code, arg2, arg3) => {
+            capturedStatus = code;
+            capturedHeaders = typeof arg2 === 'object' && arg2 !== null ? arg2 : (typeof arg3 === 'object' && arg3 !== null ? arg3 : {});
+            return res;
+          };
+          res.write = (chunk, encoding) => {
+            if (chunk !== undefined && chunk !== null) {
+              capturedChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, encoding || 'utf8'));
+            }
+            return true;
+          };
+          res.end = (chunk, encoding) => {
+            if (chunk !== undefined && chunk !== null) {
+              capturedChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, encoding || 'utf8'));
+            }
+            return res;
+          };
+          try {
+            await match.handler(req, res, { params: match.params, query: parsedUrl.searchParams });
+            await flushSyncOutbox();
+            res.writeHead = origWriteHead;
+            res.write = origWrite;
+            res.end = origEnd;
+            if (capturedStatus !== null) {
+              origWriteHead(capturedStatus, capturedHeaders || {});
+            }
+            if (capturedChunks.length) {
+              origEnd(Buffer.concat(capturedChunks));
+            } else {
+              origEnd();
+            }
+          } catch (handlerErr) {
+            // Flush failed-login lockouts / audit logs on 401/403/423 even when handler throws
+            if (handlerErr instanceof AppError) {
+              try {
+                await flushSyncOutbox();
+              } catch { /* preserve original AppError */ }
+            }
+            res.writeHead = origWriteHead;
+            res.write = origWrite;
+            res.end = origEnd;
+            throw handlerErr;
+          }
+        } else {
+          await match.handler(req, res, { params: match.params, query: parsedUrl.searchParams });
+        }
         if (!quiet) {
           console.log(`[api] ${method} ${pathname} ${res.statusCode} ${Date.now() - start}ms`);
         }
@@ -177,6 +240,7 @@ if (isDirectRun) {
   const shutdown = () => {
     console.log('\n[server] Shutting down gracefully...');
     server.close(() => {
+      closePgPool();
       closeDb();
       process.exit(0);
     });

@@ -60,6 +60,8 @@ if (isProduction && isRazorpayLive && !razorpayWebhookSecret) {
 const supabaseUrl = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || '';
 const supabaseAnonKey = process.env.SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
 const databaseUrl = (process.env.DATABASE_URL || '').trim();
+const supabasePoolerUrl = (process.env.SUPABASE_POOLER_URL || '').trim();
+const supabasePoolerHost = (process.env.SUPABASE_POOLER_HOST || 'aws-0-eu-west-1.pooler.supabase.com').trim();
 const redisUrl = (process.env.REDIS_URL || '').trim();
 const redisCloudAccountKey = (process.env.REDIS_CLOUD_ACCOUNT_KEY || '').trim();
 const redisCloudUserKey = (process.env.REDIS_CLOUD_USER_KEY || '').trim();
@@ -144,7 +146,10 @@ export const config = {
   supabaseProjectRef: supabaseRefMatch ? supabaseRefMatch[1] : null,
   isSupabaseConfigured: Boolean(supabaseUrl && supabaseAnonKey),
   databaseUrl,
-  isPostgresConfigured: Boolean(databaseUrl),
+  supabasePoolerUrl,
+  supabasePoolerHost,
+  isPostgresConfigured: Boolean(supabasePoolerUrl || databaseUrl),
+  disablePgSync: (process.env.DISABLE_PG_SYNC || '').trim() === 'true',
   redisUrl,
   isRedisConfigured: Boolean(redisUrl),
   redisCloudAccountKey,

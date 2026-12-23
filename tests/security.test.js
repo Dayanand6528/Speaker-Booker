@@ -43,6 +43,7 @@ before(async () => {
   config.isRazorpayLive = false;
   config.razorpayKeyId = '';
   config.razorpayKeySecret = 'sandbox-razorpay-secret';
+  config.disablePgSync = true;
   config.razorpayWebhookSecret = 'sandbox-webhook-secret';
   resetRateLimits();
   tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-sec-'));
@@ -454,6 +455,74 @@ describe('5-Round Security Audit & Regression Suite', () => {
       if (server2) await new Promise((resolve) => server2.close(resolve));
       closeDb();
       fs.rmSync(db2Dir, { recursive: true, force: true });
+    }
+  });
+
+  it('Enforces user-only self-deletion while Admin can only Activate/Deactivate', async () => {
+    // Re-open server cleanly on original test DB
+    const db3Dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-del-'));
+    const db3Path = path.join(db3Dir, 'del.db');
+    let server3;
+    try {
+      server3 = createServer({ dbPath: db3Path, autoSeed: true, quiet: true });
+      await new Promise((resolve) => server3.listen(0, '127.0.0.1', resolve));
+      const base3 = `http://127.0.0.1:${server3.address().port}`;
+      const call3 = async (p, { method = 'GET', body, token } = {}) => {
+        const r = await fetch(`${base3}${p}`, {
+          method,
+          headers: {
+            ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: body !== undefined ? JSON.stringify(body) : undefined,
+        });
+        return { status: r.status, json: await r.json().catch(() => null) };
+      };
+
+      const adm = await call3('/api/auth/login', { method: 'POST', body: { email: 'admin@speakerbooker.com', password: 'Admin@123' } });
+      const admTok = adm.json.token;
+
+      const reg = await call3('/api/auth/register', {
+        method: 'POST',
+        body: { email: 'ownerdelete@example.com', password: 'Strong@Password9', fullName: 'Owner Delete' },
+      });
+      assert.equal(reg.status, 201);
+      const userId = reg.json.user.id;
+      const userTok = reg.json.token;
+
+      // Admin MUST NOT have a delete user endpoint
+      const admDel = await call3(`/api/admin/users/${userId}`, { method: 'DELETE', token: admTok });
+      assert.equal(admDel.status, 404);
+
+      // Admin can deactivate and reactivate the account
+      const admDeact = await call3(`/api/admin/users/${userId}`, { method: 'PATCH', token: admTok, body: { userStatus: 'INACTIVE' } });
+      assert.equal(admDeact.status, 200);
+      assert.equal((await call3('/api/auth/me', { token: userTok })).status, 401);
+
+      const admAct = await call3(`/api/admin/users/${userId}`, { method: 'PATCH', token: admTok, body: { userStatus: 'ACTIVE' } });
+      assert.equal(admAct.status, 200);
+      const relogin = await call3('/api/auth/login', { method: 'POST', body: { email: 'ownerdelete@example.com', password: 'Strong@Password9' } });
+      assert.equal(relogin.status, 200);
+      const freshTok = relogin.json.token;
+
+      // Admin cannot delete themselves either via self-delete
+      const admSelfDel = await call3('/api/auth/me', { method: 'DELETE', token: admTok, body: { password: 'Admin@123', confirmText: 'DELETE' } });
+      assert.equal(admSelfDel.status, 400);
+
+      // Owner self-delete requires confirmation + valid password
+      assert.equal((await call3('/api/auth/me', { method: 'DELETE', token: freshTok, body: { password: 'Strong@Password9', confirmText: 'NO' } })).status, 400);
+      assert.equal((await call3('/api/auth/me', { method: 'DELETE', token: freshTok, body: { password: 'WrongPassword1!', confirmText: 'DELETE' } })).status, 401);
+
+      // Valid owner self-delete removes account permanently
+      const delOk = await call3('/api/auth/me', { method: 'DELETE', token: freshTok, body: { password: 'Strong@Password9', confirmText: 'DELETE' } });
+      assert.equal(delOk.status, 200);
+      assert.equal(delOk.json.mode, 'HARD_DELETED');
+      assert.equal((await call3('/api/auth/me', { token: freshTok })).status, 401);
+      assert.equal((await call3('/api/auth/login', { method: 'POST', body: { email: 'ownerdelete@example.com', password: 'Strong@Password9' } })).status, 401);
+    } finally {
+      if (server3) await new Promise((resolve) => server3.close(resolve));
+      closeDb();
+      fs.rmSync(db3Dir, { recursive: true, force: true });
     }
   });
 });

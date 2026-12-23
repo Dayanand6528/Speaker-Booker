@@ -878,9 +878,12 @@ export async function renderMyBookings(container, { user, query, navigate, refre
               !user.roles.includes('SUPER_ADMIN')
                 ? `
             <div class="card" style="border-color:var(--danger-soft)">
-              <h3 style="margin:0 0 0.35rem;color:var(--danger)">Deactivate Account</h3>
-              <p class="text-sm text-muted">Under DPDP Act 2023 you can deactivate your account at any time.</p>
-              <button type="button" class="btn btn-danger btn-sm" id="prof-deactivate">Deactivate My Account</button>
+              <h3 style="margin:0 0 0.35rem;color:var(--danger)">Account Controls</h3>
+              <p class="text-sm text-muted">Your ID is permanently preserved. Only <strong>you</strong> can delete your account; Admins can only activate or deactivate it.</p>
+              <div class="flex-gap mt-2" style="flex-wrap:wrap">
+                <button type="button" class="btn btn-secondary btn-sm" id="prof-deactivate">Deactivate Account</button>
+                <button type="button" class="btn btn-danger btn-sm" id="prof-delete-btn">Delete My Account</button>
+              </div>
             </div>
             `
                 : ''
@@ -1035,12 +1038,49 @@ export async function renderMyBookings(container, { user, query, navigate, refre
       });
 
       document.getElementById('prof-deactivate')?.addEventListener('click', async () => {
-        if (!confirm('Deactivate your account? You will be signed out immediately.')) return;
-        await api.post('/api/auth/deactivate', {});
-        api.setAuthToken(null);
-        await refreshAuth();
-        showToast('Account deactivated', 'info');
-        navigate('/');
+        if (!confirm('Deactivate your account? You will be signed out until an Admin reactivates it.')) return;
+        try {
+          await api.post('/api/auth/deactivate', {});
+          api.setAuthToken(null);
+          await refreshAuth();
+          showToast('Account deactivated', 'info');
+          navigate('/');
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      });
+
+      document.getElementById('prof-delete-btn')?.addEventListener('click', () => {
+        openModal({
+          title: 'Permanently Delete My Account',
+          bodyHtml: `
+            <form id="del-acct-form">
+              <p class="text-sm text-muted" style="margin-top:0">This action is permanent. Only you can delete your account — Admins cannot delete user IDs. Historical paid invoices (if any) are anonymized per legal requirements.</p>
+              <div class="field"><label for="del-acct-pw">Current Password *</label><input id="del-acct-pw" name="password" type="password" class="input" placeholder="Enter your password (leave blank if OAuth-only)" /></div>
+              <div class="field"><label for="del-acct-confirm">Type <strong>DELETE</strong> to confirm *</label><input id="del-acct-confirm" name="confirmText" class="input" required autocomplete="off" placeholder="DELETE" /></div>
+              <button type="submit" class="btn btn-danger" style="width:100%">Permanently Delete Account</button>
+            </form>
+          `,
+          onMount: (_r, close) => {
+            document.getElementById('del-acct-form').addEventListener('submit', async (ev) => {
+              ev.preventDefault();
+              const fd = new FormData(ev.currentTarget);
+              try {
+                const res = await api.delete('/api/auth/me', {
+                  password: String(fd.get('password') || ''),
+                  confirmText: String(fd.get('confirmText') || '').trim(),
+                });
+                api.setAuthToken(null);
+                close();
+                await refreshAuth();
+                showToast(res.message || 'Account permanently deleted', 'info');
+                navigate('/');
+              } catch (err) {
+                showToast(err.message, 'error');
+              }
+            });
+          },
+        });
       });
     }
 

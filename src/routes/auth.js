@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { getDb, runInTransaction, nowIso } from '../db/database.js';
+import { allowOwnerProfileDelete, clearOwnerProfileDelete } from '../db/pg-sync.js';
 import { hashPassword, slugify, verifyJwt, verifyPassword, signJwt, uuid } from '../utils/crypto.js';
 import { AppError, sendJson, readJsonBody, serializeCookie, parseCookies, getClientIp } from '../utils/http.js';
 import { optionalIndianState, optionalPhoneE164, optionalPositiveNumber, requireEmail, requireString, optionalString } from '../utils/validators.js';
@@ -677,7 +678,7 @@ export function registerAuthRoutes(router) {
     sendJson(res, 200, { success: true, user: loadUserProfile(user.id) });
   });
 
-  // Self account deactivation (DPDP Act 2023)
+  // Self account deactivation (reversible — Admin can reactivate later)
   router.post('/api/auth/deactivate', async (req, res) => {
     const user = requireAuth(req);
     if (user.roles.includes(ROLES.SUPER_ADMIN)) {
@@ -685,9 +686,93 @@ export function registerAuthRoutes(router) {
     }
     const db = getDb();
     const now = nowIso();
-    db.prepare(`UPDATE profiles SET user_status = 'INACTIVE', deactivated_at = ?, updated_at = ? WHERE id = ?`).run(now, now, user.id);
+    db.prepare(`UPDATE profiles SET user_status = 'INACTIVE', token_version = COALESCE(token_version, 1) + 1, deactivated_at = ?, updated_at = ? WHERE id = ?`).run(now, now, user.id);
     logSecurityEvent(db, { eventType: 'ACCOUNT_DEACTIVATED', severity: 'LOW', ipAddress: getClientIp(req), userId: user.id, email: user.email, path: '/api/auth/deactivate' });
-    sendJson(res, 200, { success: true, message: 'Account deactivated.' }, { 'Set-Cookie': clearAuthCookie() });
+    sendJson(res, 200, { success: true, message: 'Account deactivated. Contact Admin to reactivate it anytime.' }, { 'Set-Cookie': clearAuthCookie() });
+  });
+
+  // Self account deletion (ONLY the account owner can permanently delete their own ID — Admins cannot!)
+  router.delete('/api/auth/me', async (req, res) => {
+    const user = requireAuth(req);
+    if (user.roles.includes(ROLES.SUPER_ADMIN)) {
+      throw new AppError(400, 'Admin account cannot be deleted');
+    }
+    const body = await readJsonBody(req);
+    if (String(body.confirmText || '').trim().toUpperCase() !== 'DELETE') {
+      throw new AppError(400, 'Type DELETE to confirm permanent account deletion');
+    }
+
+    const db = getDb();
+    const row = db.prepare('SELECT id, password_hash, user_status FROM profiles WHERE id = ?').get(user.id);
+    if (!row) throw new AppError(404, 'Account not found');
+    if (row.password_hash) {
+      const password = requireString(body.password, 'password', { min: 1, max: 128 });
+      if (!verifyPassword(password, row.password_hash)) {
+        logSecurityEvent(db, { eventType: 'ACCOUNT_DELETE_AUTH_FAILED', severity: 'MEDIUM', ipAddress: getClientIp(req), userId: user.id, email: user.email, path: '/api/auth/me' });
+        throw new AppError(401, 'Current password is incorrect');
+      }
+    }
+
+    const now = nowIso();
+    const bookingCount = db.prepare('SELECT COUNT(*) AS c FROM booking_requests WHERE customer_id = ?').get(user.id).c;
+    const speakerRow = db.prepare('SELECT id FROM speakers WHERE profile_id = ?').get(user.id);
+    const hasAllocations = speakerRow
+      ? db.prepare('SELECT COUNT(*) AS c FROM booking_speaker_allocations WHERE speaker_id = ?').get(speakerRow.id).c > 0
+      : false;
+
+    let mode = 'HARD_DELETED';
+    runInTransaction((tx) => {
+      if (bookingCount === 0 && !hasAllocations) {
+        if (speakerRow) {
+          tx.prepare('UPDATE speakers SET profile_id = NULL, speaker_status = \'INACTIVE\', is_public = 0, updated_at = ? WHERE id = ?').run(now, speakerRow.id);
+        }
+        allowOwnerProfileDelete(tx, user.id);
+        try {
+          tx.prepare('DELETE FROM profiles WHERE id = ?').run(user.id);
+        } finally {
+          clearOwnerProfileDelete(tx);
+        }
+      } else {
+        // Retain anonymized ledger stub when legally-required bookings/invoices exist
+        mode = 'ANONYMIZED';
+        const scrubEmail = `deleted-${user.id.slice(0, 8)}-${Date.now().toString(36)}@deleted.invalid`;
+        tx.prepare(`
+          UPDATE profiles
+          SET email = ?, password_hash = NULL, full_name = 'Deleted User', phone = NULL,
+              avatar_url = NULL, business_name = NULL, company_name = NULL, job_title = NULL,
+              organization = NULL, bio = NULL, headline = NULL, mfa_enabled = 0,
+              mfa_secret = NULL, mfa_pending_secret = NULL, mfa_last_step = NULL,
+              user_status = 'DELETED', token_version = COALESCE(token_version, 1) + 1,
+              deactivated_at = ?, updated_at = ?
+          WHERE id = ?
+        `).run(scrubEmail, now, now, user.id);
+        tx.prepare('UPDATE user_roles SET is_active = 0, revoked_at = ? WHERE profile_id = ?').run(now, user.id);
+        if (speakerRow) {
+          tx.prepare('UPDATE speakers SET speaker_status = \'INACTIVE\', is_public = 0, updated_at = ? WHERE id = ?').run(now, speakerRow.id);
+        }
+      }
+      logSecurityEvent(tx, {
+        eventType: 'ACCOUNT_DELETED_BY_OWNER',
+        severity: 'MEDIUM',
+        ipAddress: getClientIp(req),
+        userId: user.id,
+        path: '/api/auth/me',
+        details: { mode },
+      });
+    });
+
+    sendJson(
+      res,
+      200,
+      {
+        success: true,
+        mode,
+        message: mode === 'HARD_DELETED'
+          ? 'Your account has been permanently deleted.'
+          : 'Your account has been deleted and personal details removed. Historical booking invoices are retained anonymously for legal compliance.',
+      },
+      { 'Set-Cookie': clearAuthCookie() }
+    );
   });
 
   // Forgot password (anti-enumeration response)

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
 import { getDb, nowIso, runInTransaction } from '../db/database.js';
+import { isPgSyncActive } from '../db/pg-sync.js';
 import { AppError, getClientIp, sendJson, readJsonBody } from '../utils/http.js';
 import { checkRateLimit } from '../utils/security.js';
 import { requireString, optionalString, requireEnum, parseJsonSafe } from '../utils/validators.js';
@@ -20,7 +21,8 @@ export function registerAdminRoutes(router) {
     sendJson(res, 200, {
       status: 'ok',
       runtime: `Node.js ${process.version}`,
-      database: 'sqlite',
+      database: isPgSyncActive() ? 'supabase-postgres' : 'sqlite',
+      pgSynced: isPgSyncActive(),
       razorpayMode: config.isRazorpayLive ? 'live' : 'sandbox',
       supabaseConfigured: config.isSupabaseConfigured,
       supabaseProjectRef: config.supabaseProjectRef,
@@ -222,6 +224,9 @@ export function registerAdminRoutes(router) {
     const db = getDb();
     const row = db.prepare('SELECT id, email, user_status FROM profiles WHERE id = ?').get(params.id);
     if (!row) throw new AppError(404, 'User not found');
+    if (row.user_status === 'DELETED') {
+      throw new AppError(400, 'This account was permanently deleted by its owner and cannot be reactivated.');
+    }
 
     db.prepare('UPDATE profiles SET user_status = ?, token_version = COALESCE(token_version, 1) + CASE WHEN ? != \'ACTIVE\' THEN 1 ELSE 0 END, locked_until = NULL, failed_login_count = 0, updated_at = ? WHERE id = ?').run(status, status, nowIso(), params.id);
     logAdminActivity(db, { actorId: admin.id, actorRole: admin.role, action: 'USER_STATUS_UPDATED', resource: 'profile', resourceId: params.id, before: { userStatus: row.user_status }, after: { userStatus: status } });

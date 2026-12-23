@@ -43,6 +43,7 @@ before(async () => {
   config.isRazorpayLive = false;
   config.razorpayKeyId = '';
   config.razorpayKeySecret = 'sandbox-razorpay-secret';
+  config.disablePgSync = true;
   config.razorpayWebhookSecret = 'sandbox-webhook-secret';
   tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-test-'));
   const dbPath = path.join(tempDir, 'test.db');

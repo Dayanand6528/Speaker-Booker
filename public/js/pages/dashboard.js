@@ -1148,20 +1148,27 @@ export async function renderDashboard(container, { user, navigate, query, toggle
       const res = await api.get('/api/admin/users');
       const users = res.users || [];
       body.innerHTML = `
+        <div class="card mb-2" style="padding:0.85rem 1.1rem;background:var(--accent-soft);border-color:var(--accent)">
+          <p class="text-sm" style="margin:0"><strong>Account Safety Policy:</strong> Accounts are permanently saved in PostgreSQL. Admins can only <strong>Activate</strong> or <strong>Deactivate</strong> accounts — only the account owner can permanently delete their own ID.</p>
+        </div>
         <div class="card table-wrap">
           <table class="data-table">
             <thead><tr><th>Name</th><th>Email</th><th>Roles</th><th>Verified</th><th>MFA</th><th>Status</th><th>Action</th></tr></thead>
             <tbody>
-              ${users.map((u) => `<tr><td><strong>${escapeHtml(u.fullName)}</strong><div class="text-subtle" style="font-size:0.74rem">${escapeHtml(u.companyName || '')}</div></td><td>${escapeHtml(u.email)}</td><td>${(u.roles || []).map((r) => `<span class="badge badge-neutral">${escapeHtml(roleLabel(r))}</span>`).join(' ')}</td><td>${u.isEmailVerified ? 'Yes' : 'No'}</td><td>${u.mfaEnabled ? '<span class="badge badge-success">On</span>' : 'Off'}</td><td>${statusBadge(u.userStatus)}</td><td>${u.id === user.id ? '—' : `<button type="button" class="btn btn-secondary btn-sm" data-usr-toggle="${escapeHtml(u.id)}" data-next="${u.userStatus === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE'}">${u.userStatus === 'ACTIVE' ? 'Suspend' : 'Activate'}</button>`}</td></tr>`).join('')}
+              ${users.map((u) => `<tr><td><strong>${escapeHtml(u.fullName)}</strong><div class="text-subtle" style="font-size:0.74rem">${escapeHtml(u.companyName || '')}</div></td><td>${escapeHtml(u.email)}</td><td>${(u.roles || []).map((r) => `<span class="badge badge-neutral">${escapeHtml(roleLabel(r))}</span>`).join(' ')}</td><td>${u.isEmailVerified ? 'Yes' : 'No'}</td><td>${u.mfaEnabled ? '<span class="badge badge-success">On</span>' : 'Off'}</td><td>${statusBadge(u.userStatus)}</td><td>${u.id === user.id ? '—' : u.userStatus === 'DELETED' ? '<span class="text-subtle text-sm">Deleted by Owner</span>' : `<button type="button" class="btn btn-secondary btn-sm" data-usr-toggle="${escapeHtml(u.id)}" data-next="${u.userStatus === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE'}">${u.userStatus === 'ACTIVE' ? 'Deactivate' : 'Activate'}</button>`}</td></tr>`).join('')}
             </tbody>
           </table>
         </div>
       `;
       body.querySelectorAll('[data-usr-toggle]').forEach((btn) => {
         btn.addEventListener('click', async () => {
-          await api.patch(`/api/admin/users/${encodeURIComponent(btn.dataset.usrToggle)}`, { userStatus: btn.dataset.next });
-          showToast('User status updated', 'success');
-          loadTab();
+          try {
+            await api.patch(`/api/admin/users/${encodeURIComponent(btn.dataset.usrToggle)}`, { userStatus: btn.dataset.next });
+            showToast(btn.dataset.next === 'ACTIVE' ? 'Account activated' : 'Account deactivated', 'success');
+            loadTab();
+          } catch (err) {
+            showToast(err.message, 'error');
+          }
         });
       });
     }
