@@ -34,7 +34,7 @@ export async function renderBookingWizard(container, { query, user, refreshAuth 
   const prefillDate = query.get('date') || '';
   const prefillState = query.get('state') || '';
   const rawBudget = Number(query.get('budget'));
-  const prefillBudget = Number.isFinite(rawBudget) && rawBudget > 0 ? String(Math.round(rawBudget)) : '';
+  const prefillBudget = query.get('budget') !== null && query.get('budget') !== '' && Number.isFinite(rawBudget) && rawBudget >= 0 ? String(rawBudget) : '';
   const validFormats = ['keynote', 'fireside_chat', 'workshop', 'panel_moderation', 'lecture'];
   const rawFormat = query.get('format') || 'keynote';
   const prefillFormat = validFormats.includes(rawFormat) ? rawFormat : 'keynote';
@@ -248,8 +248,8 @@ export async function renderBookingWizard(container, { query, user, refreshAuth 
               </div>
               <div class="form-row">
                 <div class="field">
-                  <label for="w-budget">Target Budget (INR)</label>
-                  <input id="w-budget" name="budgetAmount" type="number" min="0" step="5000" class="input" value="${escapeHtml(form.budgetAmount)}" />
+                  <label for="w-budget">Target Budget (INR — 0 to any amount)</label>
+                  <input id="w-budget" name="budgetAmount" type="number" min="0" step="any" inputmode="decimal" class="input" placeholder="0 or any amount (no upper limit)" value="${escapeHtml(form.budgetAmount)}" />
                 </div>
                 <div class="field">
                   <label for="w-lang">Preferred Language</label>
@@ -414,7 +414,7 @@ export async function renderBookingWizard(container, { query, user, refreshAuth 
         const res = await api.post('/api/bookings', {
           ...form,
           expectedAudience: form.expectedAudience ? Number(form.expectedAudience) : null,
-          budgetAmount: form.budgetAmount ? Number(form.budgetAmount) : null,
+          budgetAmount: form.budgetAmount !== '' && form.budgetAmount !== null && form.budgetAmount !== undefined ? Number(form.budgetAmount) : null,
           sessionDurationMin: form.sessionDurationMin ? Number(form.sessionDurationMin) : null,
         });
         const booking = res.booking;

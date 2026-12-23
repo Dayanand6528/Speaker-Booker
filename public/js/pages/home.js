@@ -124,9 +124,12 @@ export async function renderHome(container) {
                 </div>
               </div>
               <div class="field">
-                <label for="m-budget">Target Fee Ceiling: <strong id="m-budget-val" style="color:var(--accent)">₹2,50,000</strong></label>
-                <input id="m-budget" type="range" min="50000" max="500000" step="10000" value="250000" class="range-slider" />
-                <div class="flex-between text-subtle" style="font-size:0.74rem"><span id="m-budget-min-lbl">₹50,000</span><span id="m-budget-max-lbl">₹5,00,000</span></div>
+                <div class="flex-between" style="gap:0.75rem;margin-bottom:0.35rem;flex-wrap:wrap">
+                  <label for="m-budget" style="margin:0">Target Fee Ceiling: <strong id="m-budget-val" style="color:var(--accent)">₹2,50,000</strong></label>
+                  <input id="m-budget-input" type="number" min="0" step="any" inputmode="decimal" class="input" placeholder="No limit" aria-label="Exact target budget in INR" style="max-width:155px;padding:0.3rem 0.55rem;font-size:0.86rem" />
+                </div>
+                <input id="m-budget" type="range" min="0" max="500000" step="1" value="250000" class="range-slider" />
+                <div class="flex-between text-subtle" style="font-size:0.74rem"><span id="m-budget-min-lbl">₹0</span><span id="m-budget-max-lbl">₹5,00,000+ (No limit)</span></div>
               </div>
               <div class="form-row">
                 <div class="field">
@@ -267,6 +270,7 @@ export async function renderHome(container) {
   const catEl = document.getElementById('m-cat');
   const topicEl = document.getElementById('m-topic');
   const budgetEl = document.getElementById('m-budget');
+  const budgetInputEl = document.getElementById('m-budget-input');
   const budgetValEl = document.getElementById('m-budget-val');
   const budgetMinLbl = document.getElementById('m-budget-min-lbl');
   const budgetMaxLbl = document.getElementById('m-budget-max-lbl');
@@ -278,15 +282,19 @@ export async function renderHome(container) {
   const resultsEl = document.getElementById('m-results');
   const FORMAT_MULT = { keynote: 1, fireside_chat: 0.85, workshop: 1.25 };
 
-  // Dynamic fee slider bounds from real speaker data
-  const speakerFees = allSpeakers.map((s) => Number(s.feeRangeMin || 0)).filter((n) => n > 0);
-  const dynMinFee = speakerFees.length ? Math.max(10000, Math.floor(Math.min(...speakerFees) / 10000) * 10000) : 50000;
-  const dynMaxFee = speakerFees.length ? Math.max(400000, Math.ceil((Math.max(...speakerFees) * 1.25) / 10000) * 10000) : 500000;
+  // Slider spans ₹0 → dynamic speaker ceiling with step=1; exact input accepts ANY number ≥ 0 (no upper limit)
+  const speakerFees = allSpeakers.map((s) => Number(s.feeRangeMax || s.feeRangeMin || 0)).filter((n) => n > 0);
+  const dynMinFee = 0;
+  const dynMaxFee = speakerFees.length ? Math.max(500000, Math.ceil((Math.max(...speakerFees) * 1.25) / 10000) * 10000) : 500000;
+  let customBudget = 260000;
+  if (customBudget > dynMaxFee) customBudget = dynMaxFee;
   budgetEl.min = String(dynMinFee);
   budgetEl.max = String(dynMaxFee);
-  budgetEl.value = String(Math.min(dynMaxFee, Math.max(dynMinFee, 260000)));
-  if (budgetMinLbl) budgetMinLbl.textContent = formatCurrency(dynMinFee);
-  if (budgetMaxLbl) budgetMaxLbl.textContent = formatCurrency(dynMaxFee);
+  budgetEl.step = '1';
+  budgetEl.value = String(customBudget);
+  if (budgetInputEl) budgetInputEl.value = String(customBudget);
+  if (budgetMinLbl) budgetMinLbl.textContent = formatCurrency(0);
+  if (budgetMaxLbl) budgetMaxLbl.textContent = `${formatCurrency(dynMaxFee)}+ (No limit)`;
 
   const getSpeakerTopics = (s) => {
     const out = new Set();
@@ -308,13 +316,13 @@ export async function renderHome(container) {
   };
 
   const updateMatches = () => {
-    const budget = Number(budgetEl.value);
+    const budget = customBudget;
     const cat = catEl.value;
     const topic = topicEl.value;
     const format = formatEl.value;
     const chosenState = stateEl.value;
     const mult = FORMAT_MULT[format] || 1;
-    budgetValEl.textContent = formatCurrency(budget);
+    budgetValEl.textContent = budget === null ? 'No limit' : formatCurrency(budget);
 
     const qs = new URLSearchParams();
     if (cat) {
@@ -323,7 +331,7 @@ export async function renderHome(container) {
     }
     if (topic) qs.set('topic', topic);
     if (chosenState) qs.set('state', chosenState);
-    if (budget < dynMaxFee) qs.set('maxFee', String(Math.round(budget / mult)));
+    if (budget !== null) qs.set('maxFee', String(Math.round((budget / mult) * 100) / 100));
     seeAllEl.setAttribute('href', `/speakers${qs.toString() ? `?${qs.toString()}` : ''}`);
 
     const evaluateSpeaker = (s) => {
@@ -332,7 +340,7 @@ export async function renderHome(container) {
       const matchesCat = !cat || (s.categories || []).includes(cat);
       const matchesTopic = !topic || spTopics.some((t) => t === topic.toLowerCase() || t.includes(topic.toLowerCase()));
       const matchesState = !chosenState || Boolean(s.state && s.state.toLowerCase() === chosenState.toLowerCase());
-      const matchesBudget = estFee <= budget;
+      const matchesBudget = budget === null || estFee <= budget;
       const exactMatch = matchesCat && matchesTopic && matchesState && matchesBudget;
 
       let score = 45;
@@ -364,7 +372,7 @@ export async function renderHome(container) {
     const reqQuery = (s) => {
       const p = new URLSearchParams({ speaker: s.slug || s.id, format });
       if (chosenState) p.set('state', chosenState);
-      p.set('budget', String(budget));
+      if (budget !== null) p.set('budget', String(budget));
       return p.toString();
     };
 
@@ -390,7 +398,32 @@ export async function renderHome(container) {
 
   populateTopicOptions();
   catEl.addEventListener('change', () => { populateTopicOptions(); updateMatches(); });
-  [topicEl, budgetEl, formatEl, stateEl].forEach((el) => {
+  budgetEl.addEventListener('input', () => {
+    const val = Number(budgetEl.value);
+    if (val >= dynMaxFee) {
+      customBudget = null;
+      if (budgetInputEl) budgetInputEl.value = '';
+    } else {
+      customBudget = val;
+      if (budgetInputEl) budgetInputEl.value = String(val);
+    }
+    updateMatches();
+  });
+  budgetInputEl?.addEventListener('input', () => {
+    const raw = budgetInputEl.value.trim();
+    if (raw === '') {
+      customBudget = null;
+      budgetEl.value = String(dynMaxFee);
+    } else {
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed) && parsed >= 0) {
+        customBudget = parsed;
+        budgetEl.value = String(Math.min(dynMaxFee, parsed));
+      }
+    }
+    updateMatches();
+  });
+  [topicEl, formatEl, stateEl].forEach((el) => {
     el.addEventListener('input', updateMatches);
     el.addEventListener('change', updateMatches);
   });

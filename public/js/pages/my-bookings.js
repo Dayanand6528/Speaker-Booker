@@ -749,7 +749,7 @@ export async function renderMyBookings(container, { user, query, navigate, refre
             <form id="sp-pay-settings-form">
               <div class="field">
                 <label for="sp-hourly">Charge Per Hour (INR / hr)</label>
-                <input id="sp-hourly" name="hourlyRate" type="number" min="0" step="100" class="input" placeholder="15000" value="${escapeHtml(paySettings.hourlyRate ?? '')}" />
+                <input id="sp-hourly" name="hourlyRate" type="number" min="0" step="any" inputmode="decimal" class="input" placeholder="15000" value="${escapeHtml(paySettings.hourlyRate ?? '')}" />
               </div>
               <div class="field">
                 <label for="sp-pub-pay">Payment Details to Show Publicly</label>

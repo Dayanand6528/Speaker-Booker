@@ -10,16 +10,18 @@ export function escapeHtml(value) {
 }
 
 export function formatCurrency(amount, currency = 'INR') {
-  if (amount === null || amount === undefined || Number.isNaN(Number(amount))) return 'Custom quote';
+  if (amount === null || amount === undefined || amount === '' || Number.isNaN(Number(amount))) return 'Custom quote';
   const num = Number(amount);
+  const maxFrac = Number.isInteger(num) ? 0 : 2;
   try {
     return new Intl.NumberFormat('en-IN', {
       style: 'currency',
       currency,
-      maximumFractionDigits: 0,
+      minimumFractionDigits: 0,
+      maximumFractionDigits: maxFrac,
     }).format(num);
   } catch {
-    return `${currency} ${num.toLocaleString('en-IN')}`;
+    return `${currency} ${num.toLocaleString('en-IN', { maximumFractionDigits: maxFrac })}`;
   }
 }
 

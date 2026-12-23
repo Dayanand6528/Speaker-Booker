@@ -704,8 +704,8 @@ export async function renderDashboard(container, { user, navigate, query, toggle
               <div class="field"><label>Detailed Biography</label><textarea name="longBio" class="textarea" rows="3" placeholder="Full speaking background, impact, and key highlights…">${escapeHtml(s.longBio && s.longBio !== s.shortBio ? s.longBio : '')}</textarea></div>
 
               <div class="form-row">
-                <div class="field"><label>Min Fee (INR)</label><input name="feeRangeMin" type="number" class="input" value="${escapeHtml(s.feeRangeMin ?? 150000)}" /></div>
-                <div class="field"><label>Max Fee (INR)</label><input name="feeRangeMax" type="number" class="input" value="${escapeHtml(s.feeRangeMax ?? 250000)}" /></div>
+                <div class="field"><label>Min Fee (INR)</label><input name="feeRangeMin" type="number" min="0" step="any" class="input" value="${escapeHtml(s.feeRangeMin ?? 150000)}" /></div>
+                <div class="field"><label>Max Fee (INR)</label><input name="feeRangeMax" type="number" min="0" step="any" class="input" value="${escapeHtml(s.feeRangeMax ?? 250000)}" /></div>
                 <div class="field"><label>Years Experience</label><input name="yearsOfExperience" type="number" min="0" class="input" value="${escapeHtml(s.yearsOfExperience ?? 10)}" /></div>
               </div>
 
@@ -867,8 +867,8 @@ export async function renderDashboard(container, { user, navigate, query, toggle
                 shortBio: fd.get('shortBio'),
                 longBio: fd.get('longBio') || undefined,
                 photoUrl: fd.get('photoUrl') || '',
-                feeRangeMin: Number(fd.get('feeRangeMin')) || null,
-                feeRangeMax: Number(fd.get('feeRangeMax')) || null,
+                feeRangeMin: fd.get('feeRangeMin') !== '' && fd.get('feeRangeMin') !== null ? Number(fd.get('feeRangeMin')) : null,
+                feeRangeMax: fd.get('feeRangeMax') !== '' && fd.get('feeRangeMax') !== null ? Number(fd.get('feeRangeMax')) : null,
                 yearsOfExperience: fd.get('yearsOfExperience') !== '' ? Number(fd.get('yearsOfExperience')) : 10,
                 education: fd.get('education') || '',
                 websiteUrl: fd.get('websiteUrl') || '',
@@ -1685,7 +1685,7 @@ export async function renderDashboard(container, { user, navigate, query, toggle
           <div class="modal-section">
             <h4 style="margin:0 0 0.6rem">Issue Payment Request</h4>
             <div class="flex-gap">
-              <input id="mgr-pay-amt" type="number" class="input" style="max-width:200px" value="${escapeHtml(b.finalAmount || b.agreedAmount || b.budgetAmount || 100000)}" />
+              <input id="mgr-pay-amt" type="number" min="0" step="any" class="input" style="max-width:200px" value="${escapeHtml(b.finalAmount ?? b.agreedAmount ?? b.budgetAmount ?? 100000)}" />
               <button type="button" class="btn btn-primary btn-sm" id="mgr-issue-pay">Send Payment Link &amp; Email Customer</button>
             </div>
           </div>
@@ -1708,13 +1708,13 @@ export async function renderDashboard(container, { user, navigate, query, toggle
                 </div>
                 <div class="field">
                   <label>Agreed Speaker Fee (INR)</label>
-                  <input name="agreedAmount" type="number" class="input" required value="${escapeHtml(b.agreedAmount || b.budgetAmount || 200000)}" />
+                  <input name="agreedAmount" type="number" min="0" step="any" class="input" required value="${escapeHtml(b.agreedAmount ?? b.budgetAmount ?? 200000)}" />
                 </div>
               </div>
               <div class="form-row">
                 <div class="field">
                   <label>Discount (INR)</label>
-                  <input name="discountAmount" type="number" class="input" value="${escapeHtml(b.discountAmount || 0)}" />
+                  <input name="discountAmount" type="number" min="0" step="any" class="input" value="${escapeHtml(b.discountAmount ?? 0)}" />
                 </div>
                 <div class="field">
                   <label>Session Terms</label>

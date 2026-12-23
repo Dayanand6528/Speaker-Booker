@@ -24,10 +24,10 @@ export async function renderSpeakers(container, { query }) {
   const categories = catsRes.categories || [];
   const cities = allRes.cities || [];
   const languages = allRes.languages || [];
-  const fees = allSpeakers.map((s) => Number(s.feeRangeMin || 0)).filter((n) => n > 0);
-  const minAvailableFee = fees.length ? Math.max(0, Math.floor(Math.min(...fees) / 10000) * 10000) : 0;
+  const minAvailableFee = 0;
   const maxAvailableFee = Math.max(400000, ...allSpeakers.map((s) => Number(s.feeRangeMax || s.feeRangeMin || 0)));
-  const qMaxFee = Number(query.get('maxFee'));
+  const rawMaxFeeParam = query.get('maxFee');
+  const qMaxFee = rawMaxFeeParam !== null && rawMaxFeeParam !== '' ? Number(rawMaxFeeParam) : NaN;
 
   const getSpeakerTopics = (s) => {
     const out = new Set();
@@ -44,7 +44,7 @@ export async function renderSpeakers(container, { query }) {
     city: query.get('city') || '',
     language: query.get('language') || '',
     minExp: 0,
-    maxFee: Number.isFinite(qMaxFee) && qMaxFee > 0 ? Math.min(maxAvailableFee, Math.max(minAvailableFee, qMaxFee)) : maxAvailableFee,
+    maxFee: Number.isFinite(qMaxFee) && qMaxFee >= 0 ? qMaxFee : null,
     tedxOnly: query.get('tedx') === 'true',
     verifiedOnly: false,
     sort: 'rating',
@@ -102,12 +102,13 @@ export async function renderSpeakers(container, { query }) {
         </div>
 
         <div class="flex-between mb-1" style="gap:1rem">
-          <div style="flex:1;min-width:220px;max-width:360px">
-            <div class="flex-between text-subtle" style="font-size:0.78rem;margin-bottom:0.25rem">
-              <span>Max Starting Fee</span>
-              <strong id="sp-fee-val" style="color:var(--text)">${formatCurrency(state.maxFee)}</strong>
+          <div style="flex:1;min-width:240px;max-width:440px">
+            <div class="flex-between text-subtle" style="font-size:0.78rem;margin-bottom:0.3rem;gap:0.75rem;flex-wrap:wrap">
+              <span>Max Starting Fee: <strong id="sp-fee-val" style="color:var(--text)">${state.maxFee === null ? 'No limit' : formatCurrency(state.maxFee)}</strong></span>
+              <input type="number" id="sp-fee-input" class="input" min="0" step="any" inputmode="decimal" placeholder="No limit" value="${state.maxFee === null ? '' : escapeHtml(String(state.maxFee))}" aria-label="Exact max starting fee in INR" style="max-width:145px;padding:0.24rem 0.5rem;font-size:0.82rem" />
             </div>
-            <input type="range" id="sp-fee" class="range-slider" min="${minAvailableFee}" max="${maxAvailableFee}" step="10000" value="${state.maxFee}" />
+            <input type="range" id="sp-fee" class="range-slider" min="${minAvailableFee}" max="${maxAvailableFee}" step="1" value="${state.maxFee === null ? maxAvailableFee : Math.min(maxAvailableFee, state.maxFee)}" />
+            <div class="flex-between text-subtle" style="font-size:0.72rem"><span>₹0</span><span>${formatCurrency(maxAvailableFee)}+ (No limit)</span></div>
           </div>
           <button type="button" id="sp-clear" class="btn btn-ghost btn-sm">Reset Filters</button>
         </div>
@@ -148,6 +149,7 @@ export async function renderSpeakers(container, { query }) {
   const tedxCheck = document.getElementById('sp-tedx');
   const verifiedCheck = document.getElementById('sp-verified');
   const feeSlider = document.getElementById('sp-fee');
+  const feeInput = document.getElementById('sp-fee-input');
   const feeVal = document.getElementById('sp-fee-val');
 
   const populateTopics = () => {
@@ -188,7 +190,7 @@ export async function renderSpeakers(container, { query }) {
     if (state.verifiedOnly) {
       list = list.filter((s) => s.verified);
     }
-    if (state.maxFee < maxAvailableFee) {
+    if (state.maxFee !== null) {
       list = list.filter((s) => Number(s.feeRangeMin || 0) <= state.maxFee);
     }
     if (state.search) {
@@ -227,7 +229,7 @@ export async function renderSpeakers(container, { query }) {
     if (state.language) pills.push(['language', `Language: ${state.language}`]);
     if (state.tedxOnly) pills.push(['tedxOnly', 'TEDx']);
     if (state.verifiedOnly) pills.push(['verifiedOnly', 'Verified only']);
-    if (state.maxFee < maxAvailableFee) pills.push(['maxFee', `≤ ${formatCurrency(state.maxFee)}`]);
+    if (state.maxFee !== null) pills.push(['maxFee', `≤ ${formatCurrency(state.maxFee)}`]);
     if (state.search) pills.push(['search', `"${state.search}"`]);
 
     pillsEl.innerHTML = pills
@@ -244,7 +246,7 @@ export async function renderSpeakers(container, { query }) {
         if (k === 'language') { state.language = ''; langSelect.value = ''; }
         if (k === 'tedxOnly') { state.tedxOnly = false; tedxCheck.checked = false; }
         if (k === 'verifiedOnly') { state.verifiedOnly = false; verifiedCheck.checked = false; }
-        if (k === 'maxFee') { state.maxFee = maxAvailableFee; feeSlider.value = maxAvailableFee; feeVal.textContent = formatCurrency(maxAvailableFee); }
+        if (k === 'maxFee') { state.maxFee = null; feeSlider.value = String(maxAvailableFee); if (feeInput) feeInput.value = ''; feeVal.textContent = 'No limit'; }
         if (k === 'search') { state.search = ''; searchInput.value = ''; }
         document.querySelectorAll('#sp-cats .chip').forEach((el) => el.classList.toggle('active', el.dataset.cat === state.category));
         paint();
@@ -328,8 +330,32 @@ export async function renderSpeakers(container, { query }) {
   sortSelect.addEventListener('change', () => { state.sort = sortSelect.value; paint(); });
   verifiedCheck.addEventListener('change', () => { state.verifiedOnly = verifiedCheck.checked; paint(); });
   feeSlider.addEventListener('input', () => {
-    state.maxFee = Number(feeSlider.value);
-    feeVal.textContent = formatCurrency(state.maxFee);
+    const val = Number(feeSlider.value);
+    if (val >= maxAvailableFee) {
+      state.maxFee = null;
+      if (feeInput) feeInput.value = '';
+      feeVal.textContent = 'No limit';
+    } else {
+      state.maxFee = val;
+      if (feeInput) feeInput.value = String(val);
+      feeVal.textContent = formatCurrency(val);
+    }
+    paint();
+  });
+  feeInput?.addEventListener('input', () => {
+    const raw = feeInput.value.trim();
+    if (raw === '') {
+      state.maxFee = null;
+      feeSlider.value = String(maxAvailableFee);
+      feeVal.textContent = 'No limit';
+    } else {
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed) && parsed >= 0) {
+        state.maxFee = parsed;
+        feeSlider.value = String(Math.min(maxAvailableFee, parsed));
+        feeVal.textContent = formatCurrency(parsed);
+      }
+    }
     paint();
   });
 
@@ -352,7 +378,7 @@ export async function renderSpeakers(container, { query }) {
   });
 
   document.getElementById('sp-clear').addEventListener('click', () => {
-    state = { ...state, category: '', topic: '', search: '', indianState: '', city: '', language: '', tedxOnly: false, maxFee: maxAvailableFee, verifiedOnly: false, sort: 'rating' };
+    state = { ...state, category: '', topic: '', search: '', indianState: '', city: '', language: '', tedxOnly: false, maxFee: null, verifiedOnly: false, sort: 'rating' };
     searchInput.value = '';
     populateTopics();
     topicSelect.value = '';
@@ -362,8 +388,9 @@ export async function renderSpeakers(container, { query }) {
     tedxCheck.checked = false;
     sortSelect.value = 'rating';
     verifiedCheck.checked = false;
-    feeSlider.value = maxAvailableFee;
-    feeVal.textContent = formatCurrency(maxAvailableFee);
+    feeSlider.value = String(maxAvailableFee);
+    if (feeInput) feeInput.value = '';
+    feeVal.textContent = 'No limit';
     document.querySelectorAll('#sp-cats .chip').forEach((el, idx) => el.classList.toggle('active', idx === 0));
     paint();
   });
