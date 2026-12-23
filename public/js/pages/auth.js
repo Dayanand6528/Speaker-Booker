@@ -93,15 +93,6 @@ function safeNextPath(query) {
   return null;
 }
 
-function authTabBarHtml(activeTab) {
-  return `
-    <div class="segmented mb-2" id="auth-main-tabs" role="tablist" aria-label="Authentication mode" style="width:100%">
-      <button type="button" role="tab" aria-selected="${activeTab === 'login'}" data-auth-tab="login" class="${activeTab === 'login' ? 'active' : ''}" style="flex:1">Sign In</button>
-      <button type="button" role="tab" aria-selected="${activeTab === 'register'}" data-auth-tab="register" class="${activeTab === 'register' ? 'active' : ''}" style="flex:1">Sign Up</button>
-    </div>
-  `;
-}
-
 export function renderLogin(container, ctx) {
   return renderAuthPage(container, ctx, 'login');
 }
@@ -128,13 +119,6 @@ async function renderAuthPage(container, ctx, initialTab = 'login') {
   };
 
   const wireMainTabs = () => {
-    container.querySelector('#auth-main-tabs')?.addEventListener('click', (e) => {
-      const btn = e.target.closest('[data-auth-tab]');
-      if (!btn || btn.dataset.authTab === activeTab) return;
-      activeTab = btn.dataset.authTab;
-      syncUrl();
-      paint();
-    });
     container.querySelectorAll('[data-switch-auth]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const target = btn.dataset.switchAuth;
@@ -164,12 +148,10 @@ async function renderAuthPage(container, ctx, initialTab = 'login') {
         <div class="auth-split">
           ${brandPanelHtml('login')}
           <div class="auth-form-side">
-            ${authTabBarHtml('login')}
             <h1 style="font-family:var(--font-display);margin:0 0 0.25rem;font-size:1.9rem">Welcome back</h1>
             <p class="text-muted text-sm" style="margin:0 0 1.25rem">
               ${nextPath ? 'Please sign in to continue your booking request.' : 'Enter your credentials to access your account.'}
             </p>
-            <div id="login-error"></div>
             <form id="login-form">
               <div class="field">
                 <label for="login-email">Email Address</label>
@@ -223,7 +205,7 @@ async function renderAuthPage(container, ctx, initialTab = 'login') {
 
     const oauthErr = query?.get('oauth_error');
     if (oauthErr) {
-      document.getElementById('login-error').innerHTML = `<div class="alert alert-danger">${escapeHtml(oauthErr)}</div>`;
+      showToast(oauthErr, 'error');
     }
 
     container.querySelectorAll('[data-demo]').forEach((btn) => {
@@ -350,9 +332,7 @@ async function renderAuthPage(container, ctx, initialTab = 'login') {
 
   document.getElementById('login-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const errEl = document.getElementById('login-error');
     const btn = document.getElementById('login-btn');
-    errEl.innerHTML = '';
     btn.disabled = true;
     btn.textContent = 'Signing in…';
 
@@ -366,7 +346,7 @@ async function renderAuthPage(container, ctx, initialTab = 'login') {
         mfaStep = true;
         document.getElementById('mfa-field').classList.remove('hidden');
         document.getElementById('login-mfa').focus();
-        errEl.innerHTML = `<div class="alert alert-info">${escapeHtml(res.message)}</div>`;
+        showToast(res.message || 'Enter your 6-digit authenticator code.', 'info');
         btn.disabled = false;
         btn.textContent = 'Verify & Sign In';
         return;
@@ -374,9 +354,9 @@ async function renderAuthPage(container, ctx, initialTab = 'login') {
       if (res.token) api.setAuthToken(res.token);
       await onAuthChange(res.user);
       showToast(`Signed in as ${res.user.fullName}`, 'success');
-      navigate(nextPath || (res.user.role === 'SUPER_ADMIN' ? '/dashboard' : '/my-bookings'));
+      navigate('/');
     } catch (err) {
-      errEl.innerHTML = `<div class="alert alert-danger">${escapeHtml(err.message)}</div>`;
+      showToast(err.message || 'Invalid email or password', 'error');
       btn.disabled = false;
       btn.textContent = mfaStep ? 'Verify & Sign In' : 'Sign In';
     }
@@ -391,7 +371,6 @@ async function renderAuthPage(container, ctx, initialTab = 'login') {
         <div class="auth-split">
           ${brandPanelHtml('register')}
           <div class="auth-form-side">
-            ${authTabBarHtml('register')}
             <h1 style="font-family:var(--font-display);margin:0 0 0.25rem;font-size:1.9rem">${isSpeaker ? 'Speaker Sign Up' : 'Sign Up'}</h1>
             <p class="text-muted text-sm" style="margin:0 0 0.95rem">
               ${isSpeaker ? 'Apply for a speaker post with your photo. Your profile stays under review until Admin approves it.' : 'Sign up with your profile photo to request and manage speaker bookings.'}
@@ -408,7 +387,6 @@ async function renderAuthPage(container, ctx, initialTab = 'login') {
                 : ''
             }
 
-            <div id="reg-error"></div>
             <form id="reg-form">
               <input type="text" name="website" class="hidden" tabindex="-1" autocomplete="off" />
 
@@ -612,12 +590,10 @@ async function renderAuthPage(container, ctx, initialTab = 'login') {
 
     document.getElementById('reg-form').addEventListener('submit', async (e) => {
       e.preventDefault();
-      const errEl = document.getElementById('reg-error');
       const btn = document.getElementById('reg-btn');
-      errEl.innerHTML = '';
 
       if (!uploadedAvatarUrl) {
-        errEl.innerHTML = `<div class="alert alert-danger">Please upload a profile picture before signing up.</div>`;
+        showToast('Please upload a profile picture before signing up.', 'error');
         avatarInput.focus();
         return;
       }
@@ -693,9 +669,9 @@ async function renderAuthPage(container, ctx, initialTab = 'login') {
         if (res.token) api.setAuthToken(res.token);
         await onAuthChange(res.user);
         showToast('Signed up successfully!', 'success');
-        navigate(nextPath || '/my-bookings');
+        navigate('/');
       } catch (err) {
-        errEl.innerHTML = `<div class="alert alert-danger">${escapeHtml(err.message)}</div>`;
+        showToast(err.message || 'Sign up failed', 'error');
         btn.disabled = false;
         btn.textContent = isSpeaker ? 'Sign Up & Submit Speaker Application' : 'Sign Up';
       }

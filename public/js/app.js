@@ -31,7 +31,6 @@ let userDropdownOpen = false;
 const themeColorMeta = document.getElementById('theme-color-meta');
 const footerThemeToggle = document.getElementById('footer-theme-toggle');
 const footerThemeLabel = document.getElementById('footer-theme-label');
-const footerTopBtn = document.getElementById('footer-top-btn');
 
 function safeReadTheme() {
   try {
@@ -75,9 +74,6 @@ function toggleTheme() {
 applyTheme(safeReadTheme() || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
 themeToggleBtn?.addEventListener('click', toggleTheme);
 footerThemeToggle?.addEventListener('click', toggleTheme);
-footerTopBtn?.addEventListener('click', () => {
-  window.scrollTo({ top: 0, behavior: 'smooth' });
-});
 
 // Reactive shortlist badge inside open drawer + compare dock sync
 function syncShortlistBadge() {
@@ -157,7 +153,6 @@ function openLeftNav() {
           <a href="/speakers" class="left-nav-link ${path.startsWith('/speakers') ? 'active' : ''}" data-lnav data-link><span>Verified Speakers</span></a>
           <a href="/request" class="left-nav-link ${path.startsWith('/request') ? 'active' : ''}" data-lnav data-link><span>Request Booking</span></a>
           <button type="button" class="left-nav-link" id="lnav-shortlist"><span>Saved Shortlist</span><span class="badge badge-neutral" id="lnav-shortlist-count">${store.getShortlist().length}</span></button>
-          <button type="button" class="left-nav-link" id="lnav-search"><span>Quick Search</span><kbd>Ctrl K</kbd></button>
         </div>
 
         ${
@@ -212,10 +207,6 @@ function openLeftNav() {
       document.getElementById('lnav-shortlist')?.addEventListener('click', () => {
         wrapClose();
         openShortlistDrawer();
-      });
-      document.getElementById('lnav-search')?.addEventListener('click', () => {
-        wrapClose();
-        launchCmd();
       });
       document.getElementById('lnav-notifications')?.addEventListener('click', () => {
         wrapClose();

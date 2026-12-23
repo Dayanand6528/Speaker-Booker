@@ -7,30 +7,24 @@ import {
   categoryLabel,
   escapeHtml,
   formatCurrency,
-  icons,
-  openModal,
   renderSkeletonCards,
   renderSpeakerCard,
-  showToast,
   speakerAvatarHtml,
 } from '../ui.js';
 
-export async function renderHome(container, { user } = {}) {
-  const isAdmin = Boolean(user?.roles?.includes('SUPER_ADMIN'));
+export async function renderHome(container) {
   container.innerHTML = `<div class="container"><div class="grid-3 mt-3">${renderSkeletonCards(3)}</div></div>`;
 
-  const [speakersRes, catsRes, testimonialsRes, contentRes] = await Promise.all([
+  const [speakersRes, catsRes, testimonialsRes] = await Promise.all([
     api.get('/api/speakers'),
     api.get('/api/speakers/categories'),
     api.get('/api/testimonials'),
-    api.get('/api/content?section=faq'),
   ]);
 
   const allSpeakers = speakersRes.speakers || [];
   store.setCachedSpeakers(allSpeakers);
   const categories = (catsRes.categories || []).filter((c) => c.speakerCount > 0);
   const testimonials = (testimonialsRes.testimonials || []).slice(0, 3);
-  const faqs = contentRes.content || [];
   const tedxSpeakers = allSpeakers.filter((s) => s.isTedxSpeaker);
   const totalEngagements = allSpeakers.reduce((sum, s) => sum + (s.bookingCount || 0), 0);
 
@@ -255,40 +249,6 @@ export async function renderHome(container, { user } = {}) {
           : ''
       }
 
-      ${
-        faqs.length
-          ? `
-      <section class="section">
-        <div class="section-head">
-          <div>
-            <h2>Frequently Asked Questions</h2>
-            <p>Transparency around our administrator-approved booking model, payments, and privacy.</p>
-          </div>
-          ${isAdmin ? `<a href="/dashboard?tab=content" class="btn btn-secondary btn-sm" data-link>${icons.edit} Manage FAQs</a>` : ''}
-        </div>
-        <div style="display:flex;flex-direction:column;gap:0.65rem" id="home-faq-list">
-          ${faqs
-            .map(
-              (f, idx) => `
-            <details class="card" style="padding:1rem 1.25rem;cursor:pointer" ${idx === 0 ? 'open' : ''}>
-              <summary style="font-weight:600;list-style:none;display:flex;justify-content:space-between;align-items:center;gap:0.75rem">
-                <span>${escapeHtml(f.title)}</span>
-                <span class="flex-gap" style="flex-shrink:0">
-                  ${isAdmin ? `<button type="button" class="btn btn-ghost btn-sm" data-home-edit-faq="${escapeHtml(f.id)}">${icons.edit} Edit</button>` : ''}
-                  <span style="color:var(--accent)">+</span>
-                </span>
-              </summary>
-              <p class="text-muted text-sm" style="margin:0.65rem 0 0">${escapeHtml(f.body)}</p>
-            </details>
-          `
-            )
-            .join('')}
-        </div>
-      </section>
-      `
-          : ''
-      }
-
       <section class="section">
         <div class="card" style="padding:2.5rem;text-align:center;background:var(--accent-soft);border-color:color-mix(in srgb,var(--accent) 28%,transparent)">
           <h2 style="font-family:var(--font-display);margin:0 0 0.5rem;font-size:2rem">Need help finding the right expert?</h2>
@@ -435,44 +395,4 @@ export async function renderHome(container, { user } = {}) {
     el.addEventListener('change', updateMatches);
   });
   updateMatches();
-
-  if (isAdmin) {
-    container.querySelectorAll('[data-home-edit-faq]').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        const item = faqs.find((f) => f.id === btn.dataset.homeEditFaq);
-        if (!item) return;
-        openModal({
-          title: 'Edit FAQ',
-          bodyHtml: `
-            <form id="home-faq-edit-form">
-              <div class="field"><label>Question *</label><input name="title" class="input" required minlength="3" value="${escapeHtml(item.title)}" /></div>
-              <div class="field"><label>Answer *</label><textarea name="body" class="textarea" rows="4" required minlength="5">${escapeHtml(item.body)}</textarea></div>
-              <label class="checkbox-line mb-2"><input type="checkbox" name="isActive" checked /><span>Visible on homepage</span></label>
-              <button type="submit" class="btn btn-primary" style="width:100%">Save FAQ</button>
-            </form>
-          `,
-          onMount: (_root, close) => {
-            document.getElementById('home-faq-edit-form').addEventListener('submit', async (ev) => {
-              ev.preventDefault();
-              const fd = new FormData(ev.currentTarget);
-              try {
-                await api.patch(`/api/admin/content/${encodeURIComponent(item.id)}`, {
-                  title: fd.get('title'),
-                  body: fd.get('body'),
-                  isActive: fd.get('isActive') === 'on',
-                });
-                close();
-                showToast('FAQ updated!', 'success');
-                renderHome(container, { user });
-              } catch (err) {
-                showToast(err.message, 'error');
-              }
-            });
-          },
-        });
-      });
-    });
-  }
 }

@@ -235,7 +235,7 @@ export function registerAuthRoutes(router) {
       logSecurityEvent(db, { eventType: 'OAUTH_GITHUB_LOGIN', severity: 'LOW', ipAddress: ip, userId: user.id, email: user.email, path: '/api/auth/oauth/github/callback' });
 
       res.writeHead(302, {
-        Location: '/my-bookings',
+        Location: '/',
         'Set-Cookie': [authCookie(token), clearOAuthStateCookie()],
       });
       res.end();
