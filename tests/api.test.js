@@ -1045,16 +1045,23 @@ describe('Speaker Booker Node.js API & Workflow', () => {
     assert.equal(isEncrypted(rawSp.payout_ifsc), true);
     assert.equal(rawSp.payout_upi_id.includes('ananya@okhdfcbank'), false);
 
-    // 3. Public profile shows hourly rate & public terms ONLY — never payout credentials!
+    // 3. Public profile NEVER exposes hourly rates, fees, payment terms, or payout credentials!
     const pubProf = await req(`/api/speakers/${spSlug}`);
     assert.equal(pubProf.status, 200);
-    assert.equal(pubProf.json.speaker.hourlyRate, 25000);
-    assert.match(pubProf.json.speaker.publicPaymentDetails, /25,000/);
+    assert.equal('hourlyRate' in pubProf.json.speaker, false);
+    assert.equal('publicPaymentDetails' in pubProf.json.speaker, false);
+    assert.equal('feeRange' in pubProf.json.speaker, false);
     assert.equal('payoutUpiId' in pubProf.json.speaker, false);
     assert.equal('payoutAccountNumber' in pubProf.json.speaker, false);
     assert.equal('payoutIfsc' in pubProf.json.speaker, false);
 
-    // Opt-out hides public hourly rate & public terms
+    // Admin still sees hourlyRate & decrypted payout credentials inside the protected Admin endpoint
+    const adminProfCheck = await req(`/api/speakers/${spSlug}`, { token: adminToken });
+    assert.equal(adminProfCheck.status, 200);
+    assert.equal(adminProfCheck.json.speaker.hourlyRate, 25000);
+    assert.match(adminProfCheck.json.speaker.publicPaymentDetails, /25,000/);
+
+    // Speaker opt-out update still persists cleanly
     await req('/api/speakers/me/payment-settings', {
       method: 'PUT',
       token: spToken,
@@ -1068,8 +1075,8 @@ describe('Speaker Booker Node.js API & Workflow', () => {
       },
     });
     const pubHidden = await req(`/api/speakers/${spSlug}`);
-    assert.equal(pubHidden.json.speaker.hourlyRate, null);
-    assert.equal(pubHidden.json.speaker.publicPaymentDetails, null);
+    assert.equal('hourlyRate' in pubHidden.json.speaker, false);
+    assert.equal('publicPaymentDetails' in pubHidden.json.speaker, false);
 
     // Admin still sees decrypted payout credentials
     const adminProf = await req(`/api/speakers/${spSlug}`, { token: adminToken });
@@ -1291,7 +1298,7 @@ describe('Speaker Booker Node.js API & Workflow', () => {
     }
   });
 
-  it('filters speakers accurately by topic, Indian state, and fee budget', async () => {
+  it('filters speakers accurately by topic, Indian state, mode, and experience without leaking fee data', async () => {
     const all = await req('/api/speakers');
     assert.equal(all.status, 200);
     assert.ok(Array.isArray(all.json.topics) && all.json.topics.length > 0, 'Expected sorted topics list');
@@ -1303,14 +1310,15 @@ describe('Speaker Booker Node.js API & Workflow', () => {
       [...(s.presentationTopics || []), ...(s.expertise || [])].some((t) => t.toLowerCase().includes('ai beyond the hype'))
     ), true);
 
-    const byCombo = await req('/api/speakers?state=Karnataka&topic=AI&maxFee=200000');
+    const byCombo = await req('/api/speakers?state=Karnataka&topic=AI&minExp=5');
     assert.equal(byCombo.status, 200);
     assert.ok(byCombo.json.speakers.some((s) => s.slug === 'dr-ananya-rao'));
-    assert.equal(byCombo.json.speakers.every((s) => s.state === 'Karnataka' && Number(s.feeRangeMin || 0) <= 200000), true);
+    assert.equal(byCombo.json.speakers.every((s) => s.state === 'Karnataka' && !('feeRangeMin' in s)), true);
 
-    const tooLow = await req('/api/speakers?state=Karnataka&topic=AI%20Beyond%20the%20Hype&maxFee=50000');
-    assert.equal(tooLow.status, 200);
-    assert.equal(tooLow.json.speakers.length, 0);
+    // Public maxFee query parameter must NOT filter or leak private speaker fees
+    const noMatchState = await req('/api/speakers?state=Sikkim&topic=AI%20Beyond%20the%20Hype');
+    assert.equal(noMatchState.status, 200);
+    assert.equal(noMatchState.json.speakers.length, 0);
   });
 
   it('verifies customer UTR directly via Razorpay API (never captures on mismatch), processes custom-deduction Razorpay refund, and exposes username in ledger', async () => {

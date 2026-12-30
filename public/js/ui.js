@@ -80,20 +80,32 @@ export function speakerAvatarHtml(speaker, sizeClass = '') {
 }
 
 export function statusBadge(status) {
-  const label = String(status || '').replace(/_/g, ' ');
+  const raw = String(status || '');
+  const norm = raw.toUpperCase().replace(/\s+/g, '_');
+  const label = raw.replace(/_/g, ' ');
   let cls = 'badge-neutral';
-  if (['BOOKING_CONFIRMED', 'BOOKING_COMPLETED', 'CAPTURED', 'VERIFIED', 'ACTIVE', 'CONFIRMED', 'PAID', 'RESOLVED'].includes(status)) cls = 'badge-success';
-  else if (['SUBMITTED', 'UNDER_REVIEW', 'SPEAKER_AVAILABILITY_CHECKING', 'OPEN', 'PENDING', 'IN_PROGRESS', 'AVAILABLE'].includes(status)) cls = 'badge-info';
-  else if (['PAYMENT_REQUESTED', 'PAYMENT_PENDING', 'PAYMENT_VERIFICATION', 'ADDITIONAL_INFORMATION_REQUIRED', 'PROPOSED', 'REFUND_REQUESTED', 'TENTATIVE'].includes(status)) cls = 'badge-warning';
-  else if (['SPEAKER_IDENTIFIED', 'PAYMENT_VERIFIED'].includes(status)) cls = 'badge-purple';
-  else if (['REJECTED', 'BOOKING_CANCELLED', 'FAILED', 'SUSPENDED', 'DECLINED', 'REFUNDED', 'UNAVAILABLE'].includes(status)) cls = 'badge-danger';
+  if (['BOOKING_CONFIRMED', 'BOOKING_COMPLETED', 'CAPTURED', 'SUCCESSFULLY_PAID', 'VERIFIED', 'ACTIVE', 'CONFIRMED', 'PAID', 'RESOLVED', 'ACCEPTED', 'APPROVED', 'SENT'].includes(norm)) cls = 'badge-success';
+  else if (['SUBMITTED', 'UNDER_REVIEW', 'PENDING_ADMIN_REVIEW', 'AWAITING_QUOTATION', 'SPEAKER_AVAILABILITY_CHECKING', 'OPEN', 'PENDING', 'IN_PROGRESS', 'AVAILABLE', 'VIEWED', 'DRAFT', 'REQUESTED', 'PROCESSING'].includes(norm)) cls = 'badge-info';
+  else if (['PAYMENT_REQUESTED', 'PAYMENT_PENDING', 'PAYMENT_VERIFICATION', 'UNDER_VERIFICATION', 'PROOF_REQUESTED', 'PARTIALLY_PAID', 'ADDITIONAL_INFORMATION_REQUIRED', 'AWAITING_PAYMENT_INSTRUCTIONS', 'AWAITING_CUSTOMER_ACCEPTANCE', 'QUOTATION_SENT', 'QUOTATION_ACCEPTED', 'PROPOSED', 'REFUND_REQUESTED', 'PARTIALLY_REFUNDED', 'TENTATIVE', 'DISPUTED', 'PENDING_REVIEW'].includes(norm)) cls = 'badge-warning';
+  else if (['SPEAKER_IDENTIFIED', 'PAYMENT_VERIFIED'].includes(norm)) cls = 'badge-purple';
+  else if (['REJECTED', 'BOOKING_CANCELLED', 'CANCELLED', 'FAILED', 'SUSPENDED', 'DECLINED', 'REFUNDED', 'UNAVAILABLE', 'EXPIRED', 'ARCHIVED', 'UNPUBLISHED'].includes(norm)) cls = 'badge-danger';
   return `<span class="badge ${cls}">${escapeHtml(label)}</span>`;
 }
 
 export function roleLabel(role) {
-  if (role === 'SUPER_ADMIN') return 'Admin';
+  if (role === 'SUPER_ADMIN') return 'Super Admin';
+  if (role === 'SUB_ADMIN') return 'Sub-Admin';
   if (role === 'SPEAKER') return 'Speaker';
   return 'Customer';
+}
+
+export function fileToDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Failed to read selected file'));
+    reader.readAsDataURL(file);
+  });
 }
 
 export function categoryLabel(code = '') {
@@ -300,6 +312,9 @@ export function renderSpeakerCard(speaker, index = 0) {
   const compared = store.isCompared(speaker.id);
   const delay = Math.min(index * 45, 280);
   const hasPhoto = Boolean(speaker.photoUrl);
+  const primaryCat = (speaker.categories || [])[0] ? categoryLabel(speaker.categories[0]) : 'Expert';
+  const loc = [speaker.city, speaker.state].filter(Boolean).join(', ') || 'India';
+  const langs = (speaker.languages || []).slice(0, 2).join(', ') || 'English';
 
   return `
     <article class="card speaker-card reveal ${compared ? 'selected-compare' : ''}" data-speaker-card="${escapeHtml(speaker.id)}" style="animation-delay:${delay}ms">
@@ -309,7 +324,7 @@ export function renderSpeakerCard(speaker, index = 0) {
         <div class="speaker-banner-top">
           <div class="flex-gap">
             ${speaker.verified ? `<span class="badge badge-light">${icons.check} Verified</span>` : ''}
-            ${speaker.isTedxSpeaker ? `<span class="badge badge-light">TEDx</span>` : ''}
+            <span class="badge badge-light">${escapeHtml(speaker.availabilityLabel || 'Available on Request')}</span>
           </div>
           <div class="flex-gap">
             <button type="button" class="card-action-btn icon-only ${saved ? 'active' : ''}" data-toggle-save="${escapeHtml(speaker.id)}" title="${saved ? 'Remove from shortlist' : 'Save to shortlist'}" aria-label="Save speaker">
@@ -320,7 +335,7 @@ export function renderSpeakerCard(speaker, index = 0) {
             </button>
           </div>
         </div>
-        ${hasPhoto ? `<a href="/speakers/${escapeHtml(speaker.slug || speaker.id)}" class="speaker-photo-rating" data-link>★ ${Number(speaker.ratingAverage || 0).toFixed(1)}</a>` : `<a href="/speakers/${escapeHtml(speaker.slug || speaker.id)}" class="speaker-avatar" data-link>${escapeHtml(getInitials(speaker.name))}</a>`}
+        ${hasPhoto ? `<a href="/speakers/${escapeHtml(speaker.slug || speaker.id)}" class="speaker-photo-rating" data-link>${escapeHtml(primaryCat)}</a>` : `<a href="/speakers/${escapeHtml(speaker.slug || speaker.id)}" class="speaker-avatar" data-link>${escapeHtml(getInitials(speaker.name))}</a>`}
       </div>
       <div class="speaker-card-body">
         <a href="/speakers/${escapeHtml(speaker.slug || speaker.id)}" data-link>
@@ -332,15 +347,15 @@ export function renderSpeakerCard(speaker, index = 0) {
           ${tags.map((t) => `<span class="tag">${escapeHtml(t)}</span>`).join('')}
         </div>
         <div class="speaker-meta">
-          <span class="text-subtle">${escapeHtml(speaker.city || 'India')} • ${speaker.bookingCount || 0} talks</span>
-          <span class="speaker-fee">${escapeHtml(speaker.feeRange)}</span>
+          <span class="text-subtle">${escapeHtml(loc)} • ${escapeHtml(langs)}</span>
+          <span class="text-subtle" style="font-weight:600">${speaker.yearsOfExperience || 10}+ yrs exp</span>
         </div>
         <div class="speaker-footer-actions">
-          <button type="button" class="btn btn-secondary btn-sm" style="flex:1" data-quick-view="${escapeHtml(speaker.slug || speaker.id)}">
-            ${icons.eye} Quick View
-          </button>
+          <a href="/speakers/${escapeHtml(speaker.slug || speaker.id)}" class="btn btn-secondary btn-sm" style="flex:1" data-link>
+            View Profile
+          </a>
           <a href="/request?speaker=${encodeURIComponent(speaker.slug || speaker.id)}" class="btn btn-primary btn-sm" style="flex:1" data-link>
-            Request
+            Request Quote
           </a>
         </div>
       </div>

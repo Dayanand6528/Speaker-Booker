@@ -7,6 +7,7 @@ import { AppError, getClientIp, sendJson, readJsonBody } from '../utils/http.js'
 import { checkRateLimit } from '../utils/security.js';
 import { requireString, optionalString, requireEnum, parseJsonSafe } from '../utils/validators.js';
 import { getAuthUser, hasRole, requireRole } from '../middleware/auth.js';
+import { requirePermission } from '../utils/permissions.js';
 import { NOTIFICATION_TYPE, ROLES, USER_STATUS } from '../utils/constants.js';
 import { createNotification, logAdminActivity } from '../utils/workflow.js';
 import { getEmailProviderStatus } from '../utils/mailer.js';
@@ -96,9 +97,9 @@ export function registerAdminRoutes(router) {
     sendJson(res, 200, { success: true, item: { id: params.id, slug: existing.slug, section, title, body: text, isActive: Boolean(isActive), updatedAt: now } });
   });
 
-  // Admin: secure speaker portrait image upload (validates PNG/JPEG/WebP magic bytes, max 3 MB)
+  // Admin/Sub-Admin: secure speaker portrait image upload (validates PNG/JPEG/WebP magic bytes, max 3 MB)
   router.post('/api/admin/upload', async (req, res) => {
-    const admin = requireRole(req, ROLES.SUPER_ADMIN);
+    const admin = requirePermission(req, 'speakers');
     checkRateLimit(`upload:${admin.id}`, { max: 30, windowMs: 10 * 60_000, db: getDb(), ip: getClientIp(req), userId: admin.id, path: '/api/admin/upload' });
     const body = await readJsonBody(req, 5 * 1024 * 1024);
     const dataUrl = requireString(body.dataUrl, 'dataUrl', { min: 30, max: 5 * 1024 * 1024 });
@@ -163,12 +164,33 @@ export function registerAdminRoutes(router) {
   router.put('/api/admin/settings', async (req, res) => {
     const admin = requireRole(req, ROLES.SUPER_ADMIN);
     const body = await readJsonBody(req);
+    const db = getDb();
+    const now = nowIso();
+
+    if (body.settings && typeof body.settings === 'object' && !Array.isArray(body.settings)) {
+      const updated = {};
+      runInTransaction((tx) => {
+        for (const [k, v] of Object.entries(body.settings)) {
+          const safeKey = String(k).trim().slice(0, 120);
+          if (!/^[a-z0-9_]+$/i.test(safeKey)) continue;
+          const existing = tx.prepare('SELECT id FROM platform_settings WHERE key = ?').get(safeKey);
+          if (existing) {
+            tx.prepare('UPDATE platform_settings SET value_json = ?, updated_by_id = ?, updated_at = ? WHERE key = ?').run(JSON.stringify(v), admin.id, now, safeKey);
+          } else {
+            tx.prepare('INSERT INTO platform_settings (id, key, value_json, description, updated_by_id, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(uuid(), safeKey, JSON.stringify(v), null, admin.id, now);
+          }
+          updated[safeKey] = v;
+        }
+        logAdminActivity(tx, { actorId: admin.id, actorRole: admin.role, action: 'SETTINGS_BATCH_UPDATED', resource: 'platform_setting', resourceId: 'batch', after: updated });
+      });
+      sendJson(res, 200, { success: true, settings: updated, updatedAt: now });
+      return;
+    }
+
     const key = requireString(body.key, 'key', { min: 2, max: 120 });
     if (body.value === undefined) throw new AppError(400, 'value is required');
     const description = optionalString(body.description, 'description', 400);
 
-    const db = getDb();
-    const now = nowIso();
     const existing = db.prepare('SELECT id FROM platform_settings WHERE key = ?').get(key);
     if (existing) {
       db.prepare('UPDATE platform_settings SET value_json = ?, description = COALESCE(?, description), updated_by_id = ?, updated_at = ? WHERE key = ?').run(
@@ -185,7 +207,7 @@ export function registerAdminRoutes(router) {
   });
 
   router.get('/api/admin/users', async (req, res) => {
-    requireRole(req, ROLES.SUPER_ADMIN);
+    requirePermission(req, 'customers');
     const db = getDb();
     const rows = db.prepare(`
       SELECT
@@ -215,7 +237,7 @@ export function registerAdminRoutes(router) {
   });
 
   router.patch('/api/admin/users/:id', async (req, res, { params }) => {
-    const admin = requireRole(req, ROLES.SUPER_ADMIN);
+    const admin = requirePermission(req, 'customers');
     if (params.id === admin.id) {
       throw new AppError(400, 'Cannot modify your own Admin account status');
     }
@@ -224,6 +246,10 @@ export function registerAdminRoutes(router) {
     const db = getDb();
     const row = db.prepare('SELECT id, email, user_status FROM profiles WHERE id = ?').get(params.id);
     if (!row) throw new AppError(404, 'User not found');
+    const targetRoles = db.prepare('SELECT role FROM user_roles WHERE profile_id = ? AND is_active = 1').all(params.id).map((r) => r.role);
+    if (targetRoles.includes(ROLES.SUPER_ADMIN) && !admin.roles.includes(ROLES.SUPER_ADMIN)) {
+      throw new AppError(403, 'Sub-admins cannot modify the primary Super Admin account.');
+    }
     if (row.user_status === 'DELETED') {
       throw new AppError(400, 'This account was permanently deleted by its owner and cannot be reactivated.');
     }

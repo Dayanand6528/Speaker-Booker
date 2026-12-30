@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { config } from '../config.js';
 import { getDb, runInTransaction, nowIso } from '../db/database.js';
 import { AppError, sendJson, readJsonBody, getClientIp } from '../utils/http.js';
@@ -9,8 +11,10 @@ import {
   verifyRazorpayPaymentSignature,
 } from '../utils/crypto.js';
 import { hasRole, requireAuth, requireRole } from '../middleware/auth.js';
+import { hasPermission, isAnyAdmin, requirePermission } from '../utils/permissions.js';
 import { checkRateLimit, logSecurityEvent } from '../utils/security.js';
 import { sendPaymentLinkEmail } from '../utils/mailer.js';
+import { dispatchTemplateEmail, getPlatformCareSettings } from '../utils/email-service.js';
 import { decryptField, encryptField, recordEncryptionMetadata } from '../utils/encryption.js';
 import {
   ROLES,
@@ -353,37 +357,94 @@ export function registerPaymentRoutes(router) {
     if (bookingRequestId) {
       const booking = db.prepare('SELECT id, customer_id FROM booking_requests WHERE id = ?').get(bookingRequestId);
       if (!booking) throw new AppError(404, 'Booking not found');
-      if (!hasRole(user, ROLES.SUPER_ADMIN) && booking.customer_id !== user.id) {
+      const canAdmin = isAnyAdmin(user) && (hasPermission(user, 'payments') || hasPermission(user, 'bookings') || hasPermission(user, 'refunds'));
+      if (!canAdmin && booking.customer_id !== user.id) {
         throw new AppError(403, 'Not authorized');
       }
       const pr = db.prepare('SELECT * FROM payment_requests WHERE booking_request_id = ?').get(bookingRequestId);
       if (!pr) throw new AppError(404, 'Payment request not found');
       const txns = db.prepare('SELECT * FROM payment_transactions WHERE payment_request_id = ? ORDER BY created_at DESC').all(pr.id);
+      const attachments = db.prepare('SELECT id, file_name AS fileName, mime_type AS mimeType, size_bytes AS fileSize, kind, created_at AS createdAt FROM payment_attachments WHERE payment_request_id = ? ORDER BY created_at DESC').all(pr.id);
+      const history = db.prepare(`
+        SELECT h.id, h.from_status AS fromStatus, h.to_status AS toStatus, h.amount_received AS amountReceived,
+               h.payment_method AS paymentMethod, h.transaction_reference AS transactionReference, h.remarks,
+               h.created_at AS createdAt, p.full_name AS actorName
+        FROM payment_verification_history h
+        LEFT JOIN profiles p ON p.id = h.actor_id
+        WHERE h.payment_request_id = ? ORDER BY h.created_at DESC
+      `).all(pr.id);
       sendJson(res, 200, {
         success: true,
-        paymentRequest: { ...pr, utrReference: decryptField(pr.utr_reference, { table: 'payment_requests', column: 'utr_reference' }) || null, utrSubmittedAt: pr.utr_submitted_at || null, qrUrl: '/images/payment-qr.jpg' },
+        paymentRequest: {
+          ...pr,
+          amountReceived: pr.amount_received ?? null,
+          transactionReference: pr.transaction_reference || null,
+          paymentDate: pr.payment_date || null,
+          adminRemarks: pr.admin_remarks || null,
+          verifiedAt: pr.verified_at || null,
+          utrReference: decryptField(pr.utr_reference, { table: 'payment_requests', column: 'utr_reference' }) || null,
+          utrSubmittedAt: pr.utr_submitted_at || null,
+          attachments,
+          verificationHistory: history,
+        },
         transactions: txns,
       });
       return;
     }
 
-    requireRole(req, ROLES.SUPER_ADMIN);
+    requirePermission(req, 'payments');
     const rows = db.prepare(`
       SELECT
-        p.id, p.booking_request_id AS bookingRequestId, p.amount, p.currency, p.method,
+        p.id, p.booking_request_id AS bookingRequestId, p.amount, p.amount_received AS amountReceived,
+        p.currency, p.method, p.transaction_reference AS transactionReference, p.payment_date AS paymentDate,
         p.razorpay_order_id AS razorpayOrderId, p.razorpay_payment_id AS razorpayPaymentId,
         p.status, p.invoice_number AS invoiceNumber, p.is_sandbox AS isSandbox,
         p.utr_reference AS utrReference, p.utr_submitted_at AS utrSubmittedAt,
+        p.verified_by_id AS verifiedById, p.verified_at AS verifiedAt, p.admin_remarks AS adminRemarks,
         p.paid_at AS paidAt, p.created_at AS createdAt,
-        b.reference AS bookingReference, b.event_name AS eventName,
+        b.reference AS bookingReference, b.event_name AS eventName, b.status AS bookingStatus,
         pr.full_name AS customerName, pr.email AS customerEmail,
+        vp.full_name AS verifiedByName,
+        q.quotation_number AS quotationNumber,
         i.id AS invoiceId
       FROM payment_requests p
       JOIN booking_requests b ON b.id = p.booking_request_id
       JOIN profiles pr ON pr.id = b.customer_id
+      LEFT JOIN profiles vp ON vp.id = p.verified_by_id
+      LEFT JOIN quotations q ON q.booking_request_id = b.id
       LEFT JOIN invoices i ON i.booking_request_id = p.booking_request_id
       ORDER BY p.created_at DESC
-    `).all().map((r) => ({ ...r, utrReference: decryptField(r.utrReference, { table: 'payment_requests', column: 'utr_reference' }) || null, isSandbox: Boolean(r.isSandbox), hasInvoice: Boolean(r.invoiceId), qrUrl: '/images/payment-qr.jpg' }));
+    `).all().map((r) => ({
+      ...r,
+      utrReference: decryptField(r.utrReference, { table: 'payment_requests', column: 'utr_reference' }) || null,
+      isSandbox: Boolean(r.isSandbox),
+      hasInvoice: Boolean(r.invoiceId),
+      attachments: db.prepare('SELECT id, file_name AS fileName, mime_type AS mimeType, size_bytes AS fileSize, kind, created_at AS createdAt FROM payment_attachments WHERE payment_request_id = ? ORDER BY created_at DESC').all(r.id),
+      verificationHistory: db.prepare(`
+        SELECT h.id, h.from_status AS fromStatus, h.to_status AS toStatus, h.amount_received AS amountReceived,
+               h.payment_method AS paymentMethod, h.transaction_reference AS transactionReference, h.remarks,
+               h.created_at AS createdAt, p.full_name AS actorName
+        FROM payment_verification_history h
+        LEFT JOIN profiles p ON p.id = h.actor_id
+        WHERE h.payment_request_id = ? ORDER BY h.created_at DESC
+      `).all(r.id),
+    }));
+
+    const instructionRequests = db.prepare(`
+      SELECT pir.id, pir.booking_request_id AS bookingRequestId, pir.quotation_id AS quotationId,
+             COALESCE(q.quotation_number, p.invoice_number) AS quotationNumber,
+             pir.expected_amount AS amountPayable, pir.customer_care_email AS customerCareEmail,
+             pir.status, pir.email_sent_at AS sentAt, pir.created_at AS createdAt,
+             b.reference AS bookingReference, b.event_name AS eventName,
+             pr.full_name AS customerName, pr.email AS customerEmail
+      FROM payment_instruction_requests pir
+      JOIN booking_requests b ON b.id = pir.booking_request_id
+      JOIN profiles pr ON pr.id = pir.customer_id
+      LEFT JOIN quotations q ON q.id = pir.quotation_id
+      LEFT JOIN payment_requests p ON p.booking_request_id = pir.booking_request_id
+      ORDER BY pir.created_at DESC
+      LIMIT 100
+    `).all();
 
     const refunds = db.prepare(`
       SELECT
@@ -416,7 +477,7 @@ export function registerPaymentRoutes(router) {
       LIMIT 50
     `).all().map((t) => ({ ...t, verified: Boolean(t.verified) }));
 
-    sendJson(res, 200, { success: true, payments: rows, refunds, transactions, razorpayLive: config.isRazorpayLive });
+    sendJson(res, 200, { success: true, payments: rows, refunds, instructionRequests, transactions, paymentMode: 'manual_verification' });
   });
 
   // Admin: issue a payment request for an allocated booking
@@ -1403,7 +1464,8 @@ export function registerPaymentRoutes(router) {
     if (!inv) throw new AppError(404, 'Invoice not found');
 
     const booking = db.prepare('SELECT * FROM booking_requests WHERE id = ?').get(inv.booking_request_id);
-    if (!hasRole(user, ROLES.SUPER_ADMIN) && booking.customer_id !== user.id) {
+    const canView = (isAnyAdmin(user) && (hasPermission(user, 'payments') || hasPermission(user, 'bookings'))) || booking.customer_id === user.id;
+    if (!canView) {
       throw new AppError(403, 'Not authorized to view this invoice');
     }
 
@@ -1437,5 +1499,757 @@ export function registerPaymentRoutes(router) {
         payment: payment || null,
       },
     });
+  });
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // MANUAL PAYMENT COORDINATION, PROOF UPLOADS & REFUND MANAGEMENT
+  // ═══════════════════════════════════════════════════════════════════════
+
+  const PRIVATE_PROOFS_DIR = path.join(config.uploadsDir, 'private-proofs');
+
+  function savePrivateAttachment({ dataUrl, fileName, kind, ownerId, paymentRequestId = null, refundRequestId = null }) {
+    const match = String(dataUrl || '').match(/^data:(image\/(png|jpeg|webp)|application\/pdf);base64,([A-Za-z0-9+/=]+)$/);
+    if (!match) {
+      throw new AppError(400, 'Only PNG, JPEG, WebP images or PDF documents are allowed.');
+    }
+    const mime = match[1];
+    const buffer = Buffer.from(match[3], 'base64');
+    if (buffer.length > 5 * 1024 * 1024) {
+      throw new AppError(413, 'Attachment exceeds 5 MB limit.');
+    }
+    const isPng = buffer.length >= 8 && buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47;
+    const isJpeg = buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+    const isWebp = buffer.length >= 12 && buffer.slice(0, 4).toString('ascii') === 'RIFF' && buffer.slice(8, 12).toString('ascii') === 'WEBP';
+    const isPdf = buffer.length >= 5 && buffer.slice(0, 5).toString('ascii') === '%PDF-';
+    if ((mime === 'image/png' && !isPng) || (mime === 'image/jpeg' && !isJpeg) || (mime === 'image/webp' && !isWebp) || (mime === 'application/pdf' && !isPdf)) {
+      throw new AppError(400, 'Attachment bytes do not match declared file format.');
+    }
+
+    const ext = mime === 'image/png' ? '.png' : mime === 'image/jpeg' ? '.jpg' : mime === 'image/webp' ? '.webp' : '.pdf';
+    const safeName = String(fileName || `proof${ext}`).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80);
+    const id = uuid();
+    const storageKey = `${id}${ext}`;
+    fs.mkdirSync(PRIVATE_PROOFS_DIR, { recursive: true });
+    fs.writeFileSync(path.join(PRIVATE_PROOFS_DIR, storageKey), buffer);
+
+    return { id, storageKey, safeName, mime, fileSize: buffer.length, kind, ownerId, paymentRequestId, refundRequestId };
+  }
+
+  // Customer clicks "Request Payment Instructions" after accepting a quotation
+  router.post('/api/bookings/:id/request-payment-instructions', async (req, res, { params }) => {
+    const user = requireAuth(req);
+    const db = getDb();
+    const ip = getClientIp(req);
+    checkRateLimit(`pay:instr:${user.id}`, { max: 15, windowMs: 10 * 60_000, db, ip, userId: user.id, path: '/api/bookings/request-payment-instructions' });
+
+    const booking = db.prepare('SELECT * FROM booking_requests WHERE id = ? OR reference = ?').get(params.id, params.id);
+    if (!booking) throw new AppError(404, 'Booking not found');
+    const canAct = booking.customer_id === user.id || (isAnyAdmin(user) && hasPermission(user, 'bookings'));
+    if (!canAct) throw new AppError(403, 'Not authorized');
+
+    if (['REJECTED', 'BOOKING_CANCELLED', 'REFUNDED'].includes(booking.status)) {
+      throw new AppError(400, `Cannot request payment instructions for a ${booking.status.replace(/_/g, ' ')} booking.`);
+    }
+
+    const quotation = db.prepare('SELECT * FROM quotations WHERE booking_request_id = ? ORDER BY created_at DESC LIMIT 1').get(booking.id);
+    if (quotation && quotation.status !== 'Accepted') {
+      throw new AppError(400, 'Please accept the quotation before requesting payment instructions.');
+    }
+
+    const amountPayable = Number(quotation?.final_amount || booking.final_amount || booking.agreed_amount || 0);
+    if (amountPayable <= 0) {
+      throw new AppError(400, 'No finalized quotation amount found for this booking.');
+    }
+
+    const care = getPlatformCareSettings(db);
+    const now = nowIso();
+    const instrId = uuid();
+    let pr = db.prepare('SELECT * FROM payment_requests WHERE booking_request_id = ?').get(booking.id);
+
+    runInTransaction((tx) => {
+      if (!pr) {
+        const prId = uuid();
+        const invoiceNumber = generateInvoiceNumber();
+        tx.prepare(`
+          INSERT INTO payment_requests (
+            id, booking_request_id, quotation_id, expected_amount, amount, currency, method, status, invoice_number,
+            notes, is_sandbox, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, 'BANK_TRANSFER', 'PENDING', ?, ?, 0, ?, ?)
+        `).run(
+          prId,
+          booking.id,
+          quotation?.id || null,
+          amountPayable,
+          amountPayable,
+          booking.currency || 'INR',
+          invoiceNumber,
+          `Manual payment coordinated via Customer Care for ${booking.event_name}`,
+          now,
+          now
+        );
+        pr = tx.prepare('SELECT * FROM payment_requests WHERE id = ?').get(prId);
+        tx.prepare('UPDATE booking_requests SET payment_request_id = ?, final_amount = ?, updated_at = ? WHERE id = ?')
+          .run(prId, amountPayable, now, booking.id);
+      }
+
+      tx.prepare(`
+        INSERT INTO payment_instruction_requests (
+          id, booking_request_id, quotation_id, customer_id,
+          expected_amount, currency, customer_care_email, customer_care_phone,
+          organization_name, accepted_methods, instructions, status, email_sent_at, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'SENT', ?, ?, ?)
+      `).run(
+        instrId,
+        booking.id,
+        quotation?.id || null,
+        booking.customer_id,
+        amountPayable,
+        booking.currency || 'INR',
+        care.customerCareEmail,
+        care.customerCarePhone,
+        care.organizationName,
+        care.acceptedPaymentMethods,
+        care.paymentInstructions,
+        now,
+        now,
+        now
+      );
+
+      if (['QUOTATION_ACCEPTED', 'AWAITING_PAYMENT_INSTRUCTIONS', 'SUBMITTED', 'SPEAKER_IDENTIFIED'].includes(booking.status)) {
+        tx.prepare('UPDATE booking_requests SET status = ?, previous_status = ?, status_changed_at = ?, updated_at = ? WHERE id = ?')
+          .run(BOOKING_STATUS.PAYMENT_PENDING, booking.status, now, now, booking.id);
+        recordStatusHistory(tx, {
+          bookingRequestId: booking.id,
+          fromStatus: booking.status,
+          toStatus: BOOKING_STATUS.PAYMENT_PENDING,
+          actorRole: user.role,
+          actorId: user.id,
+          reason: 'Customer requested payment instructions (manual coordination email dispatched).',
+        });
+      }
+
+      notifyAdmins(tx, {
+        bookingRequestId: booking.id,
+        type: NOTIFICATION_TYPE.PAYMENT_REQUESTED,
+        title: `Payment instructions requested: ${booking.reference}`,
+        body: `Customer requested manual payment coordination for ₹${amountPayable.toLocaleString('en-IN')}.`,
+      }, { permission: 'payments' });
+    });
+
+    const customer = db.prepare('SELECT full_name AS fullName, email FROM profiles WHERE id = ?').get(booking.customer_id);
+    const emailRes = customer?.email
+      ? await dispatchTemplateEmail({
+          templateKey: 'payment_instructions',
+          to: customer.email,
+          recipientName: customer.fullName,
+          referenceType: 'payment_instruction_request',
+          referenceId: instrId,
+          idempotencyKey: `pay_instr:${booking.id}:${new Date().toISOString().slice(0, 13)}`,
+          variables: {
+            customerName: customer.fullName,
+            bookingReference: booking.reference,
+            quotationNumber: quotation?.quotation_number || pr.invoice_number,
+            amountPayable: `INR ${amountPayable.toLocaleString('en-IN')}`,
+          },
+          db,
+        })
+      : { skipped: true };
+
+    sendJson(res, 201, {
+      success: true,
+      instructionRequestId: instrId,
+      paymentId: pr.id,
+      emailStatus: emailRes.status || 'LOGGED',
+      customerCare: {
+        organizationName: care.organizationName,
+        email: care.customerCareEmail,
+        phone: care.customerCarePhone,
+        supportHours: care.supportHours,
+        acceptedMethods: care.acceptedPaymentMethods,
+      },
+      message: `Payment instructions and customer-care contact details have been sent to ${customer?.email || 'your registered email'}.`,
+    });
+  });
+
+  // Customer/Admin: upload private payment proof attachment (NEVER auto-marks paid!)
+  router.post('/api/payments/:id/upload-proof', async (req, res, { params }) => {
+    const user = requireAuth(req);
+    const db = getDb();
+    const ip = getClientIp(req);
+    checkRateLimit(`pay:proof:${user.id}`, { max: 15, windowMs: 10 * 60_000, db, ip, userId: user.id, path: '/api/payments/upload-proof' });
+
+    const pr = db.prepare('SELECT * FROM payment_requests WHERE id = ? OR booking_request_id = ?').get(params.id, params.id);
+    if (!pr) throw new AppError(404, 'Payment record not found');
+    const booking = db.prepare('SELECT * FROM booking_requests WHERE id = ?').get(pr.booking_request_id);
+    const isAdmin = isAnyAdmin(user) && hasPermission(user, 'payments');
+    if (!isAdmin && booking.customer_id !== user.id) {
+      throw new AppError(403, 'Not authorized to upload proof for this payment');
+    }
+    if (pr.status === 'CAPTURED' || pr.status === 'REFUNDED') {
+      throw new AppError(400, `Cannot upload new proof while payment is ${pr.status}`);
+    }
+
+    const body = await readJsonBody(req, 7.5 * 1024 * 1024);
+    const transactionReference = optionalString(body.transactionReference, 'transactionReference', 120);
+    const paymentMethod = optionalString(body.paymentMethod, 'paymentMethod', 60);
+    const paymentDate = optionalString(body.paymentDate, 'paymentDate', 30);
+    const note = optionalString(body.note, 'note', 500);
+
+    let attachment = null;
+    if (body.dataUrl) {
+      attachment = savePrivateAttachment({
+        dataUrl: body.dataUrl,
+        fileName: body.fileName || 'payment-proof',
+        kind: 'payment_proof',
+        ownerId: user.id,
+        paymentRequestId: pr.id,
+      });
+    } else if (!transactionReference) {
+      throw new AppError(400, 'Please enter a transaction reference or attach a payment proof file.');
+    }
+
+    const now = nowIso();
+    runInTransaction((tx) => {
+      if (attachment) {
+        tx.prepare(`
+          INSERT INTO payment_attachments (id, payment_request_id, booking_request_id, uploaded_by_id, file_name, file_path, mime_type, size_bytes, kind, is_private, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'payment_proof', 1, ?)
+        `).run(attachment.id, pr.id, booking.id, user.id, attachment.safeName, attachment.storageKey, attachment.mime, attachment.fileSize, now);
+      }
+
+      const prevStatus = pr.status;
+      tx.prepare(`
+        UPDATE payment_requests
+        SET status = 'UNDER_VERIFICATION',
+            method = COALESCE(?, method),
+            transaction_reference = COALESCE(?, transaction_reference),
+            payment_date = COALESCE(?, payment_date),
+            updated_at = ?
+        WHERE id = ?
+      `).run(paymentMethod, transactionReference, paymentDate, now, pr.id);
+
+      tx.prepare(`
+        INSERT INTO payment_verification_history (
+          id, payment_request_id, from_status, to_status, payment_method, transaction_reference,
+          actor_id, actor_role, remarks, created_at
+        ) VALUES (?, ?, ?, 'UNDER_VERIFICATION', ?, ?, ?, ?, ?, ?)
+      `).run(uuid(), pr.id, prevStatus, paymentMethod, transactionReference, user.id, user.role, note || 'Payment proof submitted for manual verification (not yet verified).', now);
+
+      if (['PAYMENT_REQUESTED', 'PAYMENT_PENDING', 'QUOTATION_ACCEPTED', 'AWAITING_PAYMENT_INSTRUCTIONS'].includes(booking.status)) {
+        tx.prepare('UPDATE booking_requests SET status = ?, previous_status = ?, status_changed_at = ?, updated_at = ? WHERE id = ?')
+          .run(BOOKING_STATUS.PAYMENT_VERIFICATION, booking.status, now, now, booking.id);
+        recordStatusHistory(tx, {
+          bookingRequestId: booking.id,
+          fromStatus: booking.status,
+          toStatus: BOOKING_STATUS.PAYMENT_VERIFICATION,
+          actorRole: user.role,
+          actorId: user.id,
+          reason: `Payment proof submitted${transactionReference ? ` (Ref: ${transactionReference})` : ''}. Pending manual Admin verification.`,
+        });
+      }
+
+      notifyAdmins(tx, {
+        bookingRequestId: booking.id,
+        type: NOTIFICATION_TYPE.PAYMENT_RECEIVED,
+        title: `Payment proof uploaded: ${booking.reference}`,
+        body: `${user.fullName} submitted payment proof${transactionReference ? ` (Ref: ${transactionReference})` : ''}. Please verify manually.`,
+      }, { permission: 'payments' });
+    });
+
+    const customer = db.prepare('SELECT full_name AS fullName, email FROM profiles WHERE id = ?').get(booking.customer_id);
+    if (customer?.email) {
+      await dispatchTemplateEmail({
+        templateKey: 'payment_verification_pending',
+        to: customer.email,
+        recipientName: customer.fullName,
+        referenceType: 'payment_request',
+        referenceId: pr.id,
+        idempotencyKey: `pay_proof:${pr.id}:${attachment?.id || transactionReference || now.slice(0, 16)}`,
+        variables: {
+          customerName: customer.fullName,
+          bookingReference: booking.reference,
+          transactionReference: transactionReference || 'Attachment uploaded',
+        },
+        db,
+      });
+    }
+
+    sendJson(res, 200, {
+      success: true,
+      status: 'UNDER_VERIFICATION',
+      attachmentId: attachment?.id || null,
+      message: 'Payment proof submitted. Our team will manually verify it before confirming your booking.',
+    });
+  });
+
+  // Secure authenticated download for private payment/refund proof attachments
+  router.get('/api/payments/attachments/:id', async (req, res, { params }) => {
+    const user = requireAuth(req);
+    const db = getDb();
+    const att = db.prepare('SELECT * FROM payment_attachments WHERE id = ?').get(params.id);
+    if (!att) throw new AppError(404, 'Attachment not found');
+
+    let isOwner = att.uploaded_by_id === user.id;
+    if (!isOwner && att.payment_request_id) {
+      const b = db.prepare('SELECT b.customer_id FROM booking_requests b JOIN payment_requests p ON p.booking_request_id = b.id WHERE p.id = ?').get(att.payment_request_id);
+      if (b && b.customer_id === user.id) isOwner = true;
+    }
+    if (!isOwner && att.refund_request_id) {
+      const r = db.prepare('SELECT requested_by_id FROM refund_requests WHERE id = ?').get(att.refund_request_id);
+      if (r && r.requested_by_id === user.id) isOwner = true;
+    }
+    const isAdmin = isAnyAdmin(user) && (hasPermission(user, 'payments') || hasPermission(user, 'refunds'));
+    if (!isOwner && !isAdmin) {
+      throw new AppError(403, 'Not authorized to view this private attachment.');
+    }
+
+    const fullPath = path.join(PRIVATE_PROOFS_DIR, path.basename(att.file_path));
+    if (!fs.existsSync(fullPath)) {
+      throw new AppError(404, 'Attachment file is missing on server storage.');
+    }
+    const bytes = fs.readFileSync(fullPath);
+    res.writeHead(200, {
+      'Content-Type': att.mime_type || 'application/octet-stream',
+      'Content-Disposition': `inline; filename="${String(att.file_name).replace(/["\r\n]/g, '')}"`,
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'private, no-store',
+    });
+    res.end(bytes);
+  });
+
+  // Admin/Sub-Admin ('payments'): manually verify & update payment status with immutable audit history
+  router.post('/api/payments/:id/verify-status', async (req, res, { params }) => {
+    const admin = requirePermission(req, 'payments');
+    const db = getDb();
+    const ip = getClientIp(req);
+    const body = await readJsonBody(req);
+
+    const pr = db.prepare('SELECT * FROM payment_requests WHERE id = ? OR booking_request_id = ?').get(params.id, params.id);
+    if (!pr) throw new AppError(404, 'Payment record not found');
+    const booking = db.prepare('SELECT * FROM booking_requests WHERE id = ?').get(pr.booking_request_id);
+    if (!booking) throw new AppError(404, 'Linked booking not found');
+
+    const status = requireEnum(body.status, ['PENDING', 'UNDER_VERIFICATION', 'CAPTURED', 'PARTIALLY_PAID', 'FAILED', 'DISPUTED', 'PROOF_REQUESTED'], 'status');
+    const amountReceived = body.amountReceived !== undefined && body.amountReceived !== '' ? Number(body.amountReceived) : (status === 'CAPTURED' ? Number(pr.amount) : pr.amount_received);
+    if (amountReceived !== null && amountReceived !== undefined && (!Number.isFinite(amountReceived) || amountReceived < 0)) {
+      throw new AppError(400, 'Amount received must be a non-negative number.');
+    }
+    const paymentMethod = optionalString(body.paymentMethod, 'paymentMethod', 60) || pr.method || 'BANK_TRANSFER';
+    const transactionReference = optionalString(body.transactionReference, 'transactionReference', 120) || pr.transaction_reference || null;
+    const paymentDate = optionalString(body.paymentDate, 'paymentDate', 30) || pr.payment_date || null;
+    const remarks = optionalString(body.remarks, 'remarks', 1000) || null;
+    const confirmBooking = body.confirmBooking !== false;
+    const now = nowIso();
+
+    runInTransaction((tx) => {
+      const prevStatus = pr.status;
+      tx.prepare(`
+        UPDATE payment_requests
+        SET status = ?, amount_received = ?, method = ?, transaction_reference = ?,
+            payment_date = ?, admin_remarks = ?,
+            verified_by_id = ?, verified_at = ?,
+            paid_at = CASE WHEN ? = 'CAPTURED' THEN COALESCE(paid_at, ?) ELSE paid_at END,
+            updated_at = ?
+        WHERE id = ?
+      `).run(status, amountReceived ?? null, paymentMethod, transactionReference, paymentDate, remarks, admin.id, now, status, now, now, pr.id);
+
+      tx.prepare(`
+        INSERT INTO payment_verification_history (
+          id, payment_request_id, from_status, to_status, amount_received,
+          payment_method, transaction_reference, actor_id, actor_role, remarks, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(uuid(), pr.id, prevStatus, status, amountReceived ?? null, paymentMethod, transactionReference, admin.id, admin.role, remarks || `Status set to ${status} by ${admin.fullName}`, now);
+
+      if (status === 'CAPTURED') {
+        // Ensure invoice exists for verified manual payment
+        let inv = tx.prepare('SELECT * FROM invoices WHERE booking_request_id = ?').get(booking.id);
+        if (!inv) {
+          const invId = uuid();
+          const q = tx.prepare('SELECT speaker_fee, travel_charges, accommodation_charges, other_charges, tax_amount, final_amount FROM quotations WHERE booking_request_id = ? ORDER BY created_at DESC LIMIT 1').get(booking.id);
+          const subtotal = q ? Number(q.speaker_fee + q.travel_charges + q.accommodation_charges + q.other_charges) : Number(pr.amount);
+          const taxAmt = q ? Number(q.tax_amount) : 0;
+          const totalAmt = Number(pr.amount);
+          tx.prepare(`
+            INSERT INTO invoices (id, booking_request_id, number, status, issue_date, subtotal, tax_amount, discount_amount, total_amount, currency, metadata_json)
+            VALUES (?, ?, ?, 'PAID', ?, ?, ?, 0, ?, ?, ?)
+          `).run(invId, booking.id, pr.invoice_number, now, subtotal, taxAmt, totalAmt, pr.currency || 'INR', JSON.stringify({ eventName: booking.event_name, mode: 'manual_verification' }));
+          inv = tx.prepare('SELECT * FROM invoices WHERE id = ?').get(invId);
+        } else {
+          tx.prepare("UPDATE invoices SET status = 'PAID' WHERE id = ?").run(inv.id);
+        }
+
+        const nextBookingStatus = confirmBooking ? BOOKING_STATUS.BOOKING_CONFIRMED : BOOKING_STATUS.PAYMENT_VERIFIED;
+        tx.prepare(`
+          UPDATE booking_requests
+          SET status = ?, previous_status = ?, status_changed_at = ?,
+              confirmed_at = CASE WHEN ? = 'BOOKING_CONFIRMED' THEN COALESCE(confirmed_at, ?) ELSE confirmed_at END,
+              confirmed_by_id = CASE WHEN ? = 'BOOKING_CONFIRMED' THEN ? ELSE confirmed_by_id END,
+              invoice_id = ?, updated_at = ?
+          WHERE id = ?
+        `).run(nextBookingStatus, booking.status, now, nextBookingStatus, now, nextBookingStatus, admin.id, inv.id, now, booking.id);
+
+        if (confirmBooking && booking.selected_speaker_id) {
+          tx.prepare('UPDATE speakers SET booking_count = booking_count + 1, updated_at = ? WHERE id = ?').run(now, booking.selected_speaker_id);
+        }
+
+        recordStatusHistory(tx, {
+          bookingRequestId: booking.id,
+          fromStatus: booking.status,
+          toStatus: nextBookingStatus,
+          actorRole: admin.role,
+          actorId: admin.id,
+          reason: `Payment manually verified as Successfully Paid by ${admin.fullName}${transactionReference ? ` (Ref: ${transactionReference})` : ''}${confirmBooking ? ' — Booking Confirmed.' : '.'}`,
+        });
+      } else if (['PROOF_REQUESTED', 'UNDER_VERIFICATION'].includes(status)) {
+        tx.prepare('UPDATE booking_requests SET status = ?, previous_status = ?, status_changed_at = ?, updated_at = ? WHERE id = ?')
+          .run(BOOKING_STATUS.PAYMENT_VERIFICATION, booking.status, now, now, booking.id);
+      }
+
+      logAdminActivity(tx, {
+        actorId: admin.id,
+        actorRole: admin.role,
+        action: `PAYMENT_STATUS_${status}`,
+        resource: 'payment_request',
+        resourceId: pr.id,
+        before: { status: prevStatus },
+        after: { status, amountReceived, paymentMethod, transactionReference, remarks, confirmBooking },
+        ipAddress: ip,
+        userAgent: req.headers['user-agent'] || null,
+      });
+    });
+
+    const customer = db.prepare('SELECT full_name AS fullName, email FROM profiles WHERE id = ?').get(booking.customer_id);
+    if (customer?.email) {
+      if (status === 'CAPTURED') {
+        await dispatchTemplateEmail({
+          templateKey: 'payment_verified',
+          to: customer.email,
+          recipientName: customer.fullName,
+          referenceType: 'payment_request',
+          referenceId: pr.id,
+          idempotencyKey: `pay_ver:${pr.id}:${now.slice(0, 16)}`,
+          variables: {
+            customerName: customer.fullName,
+            bookingReference: booking.reference,
+            amountReceived: `INR ${Number(amountReceived ?? pr.amount).toLocaleString('en-IN')}`,
+            transactionReference: transactionReference || pr.invoice_number,
+          },
+          db,
+        });
+        if (confirmBooking) {
+          const sp = booking.selected_speaker_id ? db.prepare('SELECT display_name FROM speakers WHERE id = ?').get(booking.selected_speaker_id) : null;
+          await dispatchTemplateEmail({
+            templateKey: 'booking_confirmation',
+            to: customer.email,
+            recipientName: customer.fullName,
+            referenceType: 'booking',
+            referenceId: booking.id,
+            idempotencyKey: `bkg_confirm:${booking.id}`,
+            variables: {
+              customerName: customer.fullName,
+              bookingReference: booking.reference,
+              speakerName: sp?.display_name || 'Assigned Speaker',
+              eventName: booking.event_name,
+              eventDate: booking.event_date,
+              eventLocation: [booking.venue_city, booking.venue_state].filter(Boolean).join(', ') || 'India',
+            },
+            db,
+          });
+        }
+      } else if (status === 'PROOF_REQUESTED') {
+        await dispatchTemplateEmail({
+          templateKey: 'payment_verification_pending',
+          to: customer.email,
+          recipientName: customer.fullName,
+          referenceType: 'payment_request',
+          referenceId: pr.id,
+          idempotencyKey: `pay_moreproof:${pr.id}:${now.slice(0, 16)}`,
+          variables: {
+            customerName: customer.fullName,
+            bookingReference: booking.reference,
+            transactionReference: remarks || 'Additional payment proof requested by Accounts.',
+          },
+          db,
+        });
+      }
+    }
+
+    sendJson(res, 200, {
+      success: true,
+      status,
+      payment: db.prepare('SELECT * FROM payment_requests WHERE id = ?').get(pr.id),
+      bookingStatus: db.prepare('SELECT status FROM booking_requests WHERE id = ?').get(booking.id)?.status,
+    });
+  });
+
+  // ── Dedicated Refund Management Endpoints (preserve original payment records!)
+  router.get('/api/refunds', async (req, res) => {
+    const user = requireAuth(req);
+    const db = getDb();
+    const isAdmin = isAnyAdmin(user) && hasPermission(user, 'refunds');
+
+    const rows = isAdmin
+      ? db.prepare(`
+          SELECT r.*, b.reference AS bookingReference, b.event_name AS eventName,
+                 pr.full_name AS customerName, pr.email AS customerEmail,
+                 pay.id AS paymentId, pay.amount AS paidAmount, pay.status AS paymentStatus,
+                 pay.invoice_number AS invoiceNumber,
+                 ap.full_name AS assignedAdminName
+          FROM refund_requests r
+          JOIN booking_requests b ON b.id = r.booking_request_id
+          JOIN profiles pr ON pr.id = b.customer_id
+          LEFT JOIN payment_requests pay ON pay.booking_request_id = r.booking_request_id
+          LEFT JOIN profiles ap ON ap.id = r.assigned_admin_id
+          ORDER BY r.created_at DESC
+        `).all()
+      : db.prepare(`
+          SELECT r.*, b.reference AS bookingReference, b.event_name AS eventName,
+                 pr.full_name AS customerName, pr.email AS customerEmail,
+                 pay.id AS paymentId, pay.amount AS paidAmount, pay.status AS paymentStatus,
+                 pay.invoice_number AS invoiceNumber,
+                 NULL AS assignedAdminName
+          FROM refund_requests r
+          JOIN booking_requests b ON b.id = r.booking_request_id
+          JOIN profiles pr ON pr.id = b.customer_id
+          LEFT JOIN payment_requests pay ON pay.booking_request_id = r.booking_request_id
+          WHERE b.customer_id = ?
+          ORDER BY r.created_at DESC
+        `).all(user.id);
+
+    const formatted = rows.map((r) => ({
+      id: r.id,
+      bookingRequestId: r.booking_request_id,
+      bookingReference: r.bookingReference,
+      eventName: r.eventName,
+      paymentId: r.payment_id || r.paymentId || null,
+      invoiceNumber: r.invoiceNumber || null,
+      customerName: r.customerName,
+      customerEmail: r.customerEmail,
+      grossAmount: Number(r.gross_amount ?? r.paidAmount ?? 0),
+      paidAmount: Number(r.paidAmount ?? r.gross_amount ?? 0),
+      requestedAmount: Number(r.requested_amount ?? r.amount ?? 0),
+      approvedAmount: r.approved_amount !== null && r.approved_amount !== undefined ? Number(r.approved_amount) : null,
+      amount: Number(r.amount || 0),
+      currency: r.currency || 'INR',
+      reason: r.reason,
+      description: r.description || null,
+      refundTxnRef: r.refund_txn_ref || r.provider_refund_id || null,
+      adminNotes: isAdmin ? (r.admin_notes || null) : null,
+      assignedAdminName: r.assignedAdminName || null,
+      status: r.status,
+      approvedAt: r.approved_at || null,
+      processedAt: r.processed_at || null,
+      createdAt: r.created_at,
+      attachments: db.prepare('SELECT id, file_name AS fileName, mime_type AS mimeType, size_bytes AS fileSize, created_at AS createdAt FROM payment_attachments WHERE refund_request_id = ? ORDER BY created_at DESC').all(r.id),
+      statusHistory: db.prepare(`
+        SELECT h.id, h.from_status AS fromStatus, h.to_status AS toStatus, h.remarks, h.created_at AS createdAt, p.full_name AS actorName
+        FROM refund_status_history h
+        LEFT JOIN profiles p ON p.id = h.actor_id
+        WHERE h.refund_request_id = ? ORDER BY h.created_at DESC
+      `).all(r.id),
+    }));
+
+    sendJson(res, 200, { success: true, refunds: formatted });
+  });
+
+  // Customer submits refund request linked to booking + payment
+  router.post('/api/refunds/request', async (req, res) => {
+    const user = requireAuth(req);
+    const db = getDb();
+    const ip = getClientIp(req);
+    checkRateLimit(`refund:req:${user.id}`, { max: 10, windowMs: 10 * 60_000, db, ip, userId: user.id, path: '/api/refunds/request' });
+
+    const body = await readJsonBody(req, 7.5 * 1024 * 1024);
+    const bookingRequestId = requireString(body.bookingRequestId, 'bookingRequestId');
+    const reason = requireString(body.reason, 'reason', { min: 4, max: 300 });
+    const description = optionalString(body.description, 'description', 1500);
+    const booking = db.prepare('SELECT * FROM booking_requests WHERE id = ? OR reference = ?').get(bookingRequestId, bookingRequestId);
+    if (!booking) throw new AppError(404, 'Booking not found');
+    if (booking.customer_id !== user.id && !(isAnyAdmin(user) && hasPermission(user, 'refunds'))) {
+      throw new AppError(403, 'Not authorized to request a refund for this booking.');
+    }
+
+    const pr = db.prepare('SELECT * FROM payment_requests WHERE booking_request_id = ?').get(booking.id);
+    if (!pr) throw new AppError(400, 'No payment record is linked to this booking.');
+    const grossAmount = Number(pr.amount_received || pr.amount || booking.final_amount || 0);
+    const requestedAmount = body.requestedAmount !== undefined && body.requestedAmount !== ''
+      ? requirePositiveNumber(body.requestedAmount, 'requestedAmount')
+      : grossAmount;
+    if (requestedAmount > Number(pr.amount)) {
+      throw new AppError(400, `Requested refund cannot exceed paid amount (INR ${Number(pr.amount).toLocaleString('en-IN')}).`);
+    }
+
+    let attachment = null;
+    const refundId = uuid();
+    if (body.dataUrl) {
+      attachment = savePrivateAttachment({
+        dataUrl: body.dataUrl,
+        fileName: body.fileName || 'refund-support',
+        kind: 'refund_proof',
+        ownerId: user.id,
+        refundRequestId: refundId,
+      });
+    }
+
+    const now = nowIso();
+    runInTransaction((tx) => {
+      tx.prepare(`
+        INSERT INTO refund_requests (
+          id, booking_request_id, payment_id, gross_amount, requested_amount,
+          cancellation_fee, amount, currency, reason, description, requested_by_id,
+          status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, 'REQUESTED', ?, ?)
+      `).run(refundId, booking.id, pr.id, Number(pr.amount), requestedAmount, requestedAmount, booking.currency || 'INR', reason, description, user.id, now, now);
+
+      if (attachment) {
+        tx.prepare(`
+          INSERT INTO payment_attachments (id, refund_request_id, booking_request_id, uploaded_by_id, file_name, file_path, mime_type, size_bytes, kind, is_private, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'refund_proof', 1, ?)
+        `).run(attachment.id, refundId, booking.id, user.id, attachment.safeName, attachment.storageKey, attachment.mime, attachment.fileSize, now);
+      }
+
+      tx.prepare(`
+        INSERT INTO refund_status_history (id, refund_request_id, from_status, to_status, actor_id, actor_role, remarks, created_at)
+        VALUES (?, ?, NULL, 'REQUESTED', ?, ?, ?, ?)
+      `).run(uuid(), refundId, user.id, user.role, `${reason}${description ? ` — ${description}` : ''}`, now);
+
+      if (!['REFUNDED', 'REJECTED'].includes(booking.status)) {
+        tx.prepare('UPDATE booking_requests SET status = ?, previous_status = ?, status_changed_at = ?, updated_at = ? WHERE id = ?')
+          .run(BOOKING_STATUS.REFUND_REQUESTED, booking.status, now, now, booking.id);
+        recordStatusHistory(tx, {
+          bookingRequestId: booking.id,
+          fromStatus: booking.status,
+          toStatus: BOOKING_STATUS.REFUND_REQUESTED,
+          actorRole: user.role,
+          actorId: user.id,
+          reason: `Refund requested (INR ${requestedAmount.toLocaleString('en-IN')}): ${reason}`,
+        });
+      }
+
+      notifyAdmins(tx, {
+        bookingRequestId: booking.id,
+        type: NOTIFICATION_TYPE.GENERAL,
+        title: `New refund request: ${booking.reference}`,
+        body: `${user.fullName} requested ₹${requestedAmount.toLocaleString('en-IN')}. Reason: ${reason}`,
+      }, { permission: 'refunds' });
+    });
+
+    const customer = db.prepare('SELECT full_name AS fullName, email FROM profiles WHERE id = ?').get(booking.customer_id);
+    if (customer?.email) {
+      await dispatchTemplateEmail({
+        templateKey: 'refund_request_ack',
+        to: customer.email,
+        recipientName: customer.fullName,
+        referenceType: 'refund_request',
+        referenceId: refundId,
+        idempotencyKey: `rfnd_ack:${refundId}`,
+        variables: {
+          customerName: customer.fullName,
+          bookingReference: booking.reference,
+          requestedAmount: `INR ${requestedAmount.toLocaleString('en-IN')}`,
+          reason,
+        },
+        db,
+      });
+    }
+
+    sendJson(res, 201, { success: true, id: refundId, status: 'REQUESTED', message: 'Refund request submitted for manual review.' });
+  });
+
+  // Admin/Sub-Admin ('refunds'): review, approve, reject, record txn ref, complete manual refund (NEVER deletes original payment!)
+  router.patch('/api/refunds/:id', async (req, res, { params }) => {
+    const admin = requirePermission(req, 'refunds');
+    const db = getDb();
+    const row = db.prepare('SELECT * FROM refund_requests WHERE id = ?').get(params.id);
+    if (!row) throw new AppError(404, 'Refund request not found');
+    const booking = db.prepare('SELECT * FROM booking_requests WHERE id = ?').get(row.booking_request_id);
+    const body = await readJsonBody(req);
+
+    const status = requireEnum(body.status, ['REQUESTED', 'UNDER_REVIEW', 'APPROVED', 'REJECTED', 'PROCESSING', 'PARTIALLY_REFUNDED', 'REFUNDED', 'CANCELLED'], 'status');
+    const adminNotes = optionalString(body.adminNotes, 'adminNotes', 1000);
+    if (status === 'REJECTED' && !adminNotes) {
+      throw new AppError(400, 'Please provide a reason when rejecting a refund request.');
+    }
+    const approvedAmount = body.approvedAmount !== undefined && body.approvedAmount !== ''
+      ? Number(body.approvedAmount)
+      : (row.approved_amount ?? row.requested_amount ?? row.amount);
+    if (approvedAmount !== null && (!Number.isFinite(approvedAmount) || approvedAmount < 0 || approvedAmount > Number(row.gross_amount || row.requested_amount || 0))) {
+      throw new AppError(400, 'Approved refund amount cannot exceed the original payment amount.');
+    }
+    const refundTxnRef = optionalString(body.refundTxnRef, 'refundTxnRef', 120) || row.refund_txn_ref || null;
+    const assignedAdminId = body.assignedAdminId !== undefined ? (body.assignedAdminId || null) : (row.assigned_admin_id || admin.id);
+    const now = nowIso();
+
+    runInTransaction((tx) => {
+      const prevStatus = row.status;
+      tx.prepare(`
+        UPDATE refund_requests
+        SET status = ?, approved_amount = ?, amount = COALESCE(?, amount),
+            refund_txn_ref = ?, admin_notes = COALESCE(?, admin_notes),
+            assigned_admin_id = ?,
+            approved_by_id = CASE WHEN ? IN ('APPROVED','PARTIALLY_REFUNDED','REFUNDED') THEN ? ELSE approved_by_id END,
+            approved_at = CASE WHEN ? IN ('APPROVED','PARTIALLY_REFUNDED','REFUNDED') THEN COALESCE(approved_at, ?) ELSE approved_at END,
+            processed_at = CASE WHEN ? IN ('PARTIALLY_REFUNDED','REFUNDED') THEN COALESCE(processed_at, ?) ELSE processed_at END,
+            updated_at = ?
+        WHERE id = ?
+      `).run(status, approvedAmount, approvedAmount, refundTxnRef, adminNotes, assignedAdminId, status, admin.id, status, now, status, now, now, row.id);
+
+      tx.prepare(`
+        INSERT INTO refund_status_history (id, refund_request_id, from_status, to_status, actor_id, actor_role, remarks, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(uuid(), row.id, prevStatus, status, admin.id, admin.role, adminNotes || `Refund status updated to ${status}${refundTxnRef ? ` (Ref: ${refundTxnRef})` : ''}`, now);
+
+      // Update booking status while preserving original payment_requests record intact!
+      if (booking && (status === 'REFUNDED' || status === 'PARTIALLY_REFUNDED')) {
+        const bStatus = status === 'REFUNDED' ? BOOKING_STATUS.REFUNDED : BOOKING_STATUS.PARTIALLY_REFUNDED;
+        tx.prepare('UPDATE booking_requests SET status = ?, previous_status = ?, status_changed_at = ?, updated_at = ? WHERE id = ?')
+          .run(bStatus, booking.status, now, now, booking.id);
+        recordStatusHistory(tx, {
+          bookingRequestId: booking.id,
+          fromStatus: booking.status,
+          toStatus: bStatus,
+          actorRole: admin.role,
+          actorId: admin.id,
+          reason: `Manual refund ${status === 'REFUNDED' ? 'completed' : 'partially completed'} (INR ${Number(approvedAmount).toLocaleString('en-IN')}${refundTxnRef ? `, Ref: ${refundTxnRef}` : ''}). Original payment record preserved.`,
+        });
+      }
+
+      logAdminActivity(tx, {
+        actorId: admin.id,
+        actorRole: admin.role,
+        action: `REFUND_STATUS_${status}`,
+        resource: 'refund_request',
+        resourceId: row.id,
+        before: { status: prevStatus },
+        after: { status, approvedAmount, refundTxnRef, adminNotes },
+        ipAddress: getClientIp(req),
+        userAgent: req.headers['user-agent'] || null,
+      });
+    });
+
+    const customer = booking ? db.prepare('SELECT full_name AS fullName, email FROM profiles WHERE id = ?').get(booking.customer_id) : null;
+    if (customer?.email) {
+      const tpl = status === 'APPROVED' ? 'refund_approved' : status === 'REJECTED' ? 'refund_rejected' : ['REFUNDED', 'PARTIALLY_REFUNDED'].includes(status) ? 'refund_completed' : null;
+      if (tpl) {
+        await dispatchTemplateEmail({
+          templateKey: tpl,
+          to: customer.email,
+          recipientName: customer.fullName,
+          referenceType: 'refund_request',
+          referenceId: row.id,
+          idempotencyKey: `rfnd_${tpl}:${row.id}:${now.slice(0, 16)}`,
+          variables: {
+            customerName: customer.fullName,
+            bookingReference: booking.reference,
+            approvedAmount: `INR ${Number(approvedAmount || 0).toLocaleString('en-IN')}`,
+            refundTxnRef: refundTxnRef || 'Pending',
+            adminNotes: adminNotes || '',
+          },
+          db,
+        });
+      }
+    }
+
+    sendJson(res, 200, { success: true, status, approvedAmount, refundTxnRef });
   });
 }

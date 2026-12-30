@@ -1,6 +1,6 @@
 import { config } from '../config.js';
 import { getDb, nowIso } from './database.js';
-import { seedDatabase } from './seed.js';
+import { seedDatabase, ensurePlatformSeedData } from './seed.js';
 import { pgQuery, pgTransaction, resolvePgConfig } from './pg-client.js';
 import { AppError } from '../utils/http.js';
 import { logSecurityEvent } from '../utils/security.js';
@@ -42,6 +42,19 @@ export const SYNC_TABLES = {
   site_content: 'id',
   encryption_key_registry: 'key_id',
   encryption_metadata: 'id',
+  permissions: 'key',
+  sub_admin_permissions: 'id',
+  quotation_requests: 'id',
+  quotation_request_speakers: 'id',
+  quotations: 'id',
+  quotation_items: 'id',
+  quotation_status_history: 'id',
+  payment_instruction_requests: 'id',
+  payment_verification_history: 'id',
+  payment_attachments: 'id',
+  refund_status_history: 'id',
+  email_templates: 'id',
+  email_logs: 'id',
 };
 
 const TABLE_NAMES = Object.keys(SYNC_TABLES);
@@ -489,6 +502,14 @@ export async function ensurePgReady() {
       seedDatabase({ force: false });
       await flushSyncOutbox({ conflictMode: 'ignore' });
       await pullSyncDelta();
+    } else {
+      // Ensure additive platform seed records (permissions, 17 email templates, 3 sub-admins, care settings)
+      ensurePlatformSeedData(db);
+      const pendingOutbox = db.prepare('SELECT COUNT(*) AS c FROM _sync_outbox').get().c;
+      if (pendingOutbox > 0) {
+        await flushSyncOutbox({ conflictMode: 'ignore' });
+        await pullSyncDelta();
+      }
     }
 
     syncAvailable = true;

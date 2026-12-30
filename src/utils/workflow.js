@@ -31,12 +31,24 @@ export function createNotification(db, { profileId, bookingRequestId = null, typ
   `).run(uuid(), profileId, bookingRequestId, type, channel, title, body, now, metadata ? JSON.stringify(metadata) : null, now);
 }
 
-export function notifyAdmins(db, payload) {
+export function notifyAdmins(db, payload, { permission = null } = {}) {
   const admins = db.prepare(`
     SELECT DISTINCT profile_id FROM user_roles WHERE role = 'SUPER_ADMIN' AND is_active = 1
   `).all();
-  for (const row of admins) {
-    createNotification(db, { ...payload, profileId: row.profile_id });
+  const recipients = new Set(admins.map((r) => r.profile_id));
+  if (permission) {
+    const hasTbl = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='sub_admin_permissions'").get();
+    if (hasTbl) {
+      db.prepare(`
+        SELECT DISTINCT ur.profile_id
+        FROM user_roles ur
+        JOIN sub_admin_permissions sp ON sp.profile_id = ur.profile_id
+        WHERE ur.role = 'SUB_ADMIN' AND ur.is_active = 1 AND sp.permission_key = ? AND sp.granted = 1
+      `).all(permission).forEach((r) => recipients.add(r.profile_id));
+    }
+  }
+  for (const profileId of recipients) {
+    createNotification(db, { ...payload, profileId });
   }
 }
 

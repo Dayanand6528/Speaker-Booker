@@ -16,6 +16,8 @@ import {
 } from '../utils/validators.js';
 import { checkRateLimit, logSecurityEvent } from '../utils/security.js';
 import { sendPaymentLinkEmail } from '../utils/mailer.js';
+import { dispatchTemplateEmail } from '../utils/email-service.js';
+import { hasPermission, isAnyAdmin, requirePermission } from '../utils/permissions.js';
 import { decryptField, encryptField, recordEncryptionMetadata } from '../utils/encryption.js';
 import { generateBookingReference, generateInvoiceNumber, uuid } from '../utils/crypto.js';
 import { getAuthUser, hasRole, requireAuth, requireRole } from '../middleware/auth.js';
@@ -168,7 +170,7 @@ function formatBooking(row, db, { includeDetails = false } = {}) {
 }
 
 function canViewBooking(user, bookingRow, db) {
-  if (hasRole(user, ROLES.SUPER_ADMIN)) return true;
+  if (isAnyAdmin(user) && (hasPermission(user, 'bookings') || hasPermission(user, 'payments') || hasPermission(user, 'refunds'))) return true;
   if (bookingRow.customer_id === user.id) return true;
   if (hasRole(user, ROLES.SPEAKER)) {
     const alloc = db.prepare(`
@@ -332,7 +334,7 @@ export function registerBookingRoutes(router) {
   router.get('/api/bookings', async (req, res, { query }) => {
     const user = requireAuth(req);
     const db = getDb();
-    const isAdmin = hasRole(user, ROLES.SUPER_ADMIN);
+    const isAdmin = isAnyAdmin(user) && (hasPermission(user, 'bookings') || hasPermission(user, 'payments') || hasPermission(user, 'refunds'));
     const isSpeaker = hasRole(user, ROLES.SPEAKER) && !isAdmin;
 
     const status = query.get('status')?.trim() || '';
@@ -475,9 +477,9 @@ export function registerBookingRoutes(router) {
     });
   });
 
-  // Admin: status transition
+  // Admin/Sub-Admin: status transition
   router.patch('/api/bookings/:id/status', async (req, res, { params }) => {
-    const admin = requireRole(req, ROLES.SUPER_ADMIN);
+    const admin = requirePermission(req, 'bookings');
     const body = await readJsonBody(req);
     const nextStatus = requireEnum(body.status, BOOKING_STATUS, 'status');
     const reason = optionalString(body.reason || body.note, 'reason', 1000);
@@ -570,12 +572,33 @@ export function registerBookingRoutes(router) {
       }
     }
 
+    if (nextStatus === BOOKING_STATUS.BOOKING_CANCELLED) {
+      const cust = db.prepare('SELECT full_name AS fullName, email FROM profiles WHERE id = ?').get(updated.customer_id);
+      if (cust?.email) {
+        await dispatchTemplateEmail({
+          templateKey: 'booking_cancellation',
+          to: cust.email,
+          recipientName: cust.fullName,
+          referenceType: 'booking',
+          referenceId: updated.id,
+          idempotencyKey: `bkg_cancel:${updated.id}:${updated.status_changed_at}`,
+          variables: {
+            customerName: cust.fullName,
+            bookingReference: updated.reference,
+            eventName: updated.event_name,
+            reason: reason || 'Cancelled by administrator',
+          },
+          db,
+        });
+      }
+    }
+
     sendJson(res, 200, { success: true, booking: formatBooking(updated, db, { includeDetails: true }), emailStatus });
   });
 
-  // Admin: allocate speaker with conflict prevention (supports explicit audited override)
+  // Admin/Sub-Admin: allocate speaker with conflict prevention (supports explicit audited override)
   router.post('/api/bookings/:id/allocate', async (req, res, { params }) => {
-    const admin = requireRole(req, ROLES.SUPER_ADMIN);
+    const admin = requirePermission(req, 'bookings');
     const body = await readJsonBody(req);
     const speakerId = requireString(body.speakerId, 'speakerId');
     const agreedAmount = requirePositiveNumber(body.agreedAmount, 'agreedAmount');
@@ -675,6 +698,28 @@ export function registerBookingRoutes(router) {
 
       return tx.prepare('SELECT * FROM booking_requests WHERE id = ?').get(params.id);
     });
+
+    const cust = db.prepare('SELECT full_name AS fullName, email FROM profiles WHERE id = ?').get(updated.customer_id);
+    const sp = updated.selected_speaker_id ? db.prepare('SELECT display_name FROM speakers WHERE id = ?').get(updated.selected_speaker_id) : null;
+    if (cust?.email) {
+      await dispatchTemplateEmail({
+        templateKey: 'booking_confirmation',
+        to: cust.email,
+        recipientName: cust.fullName,
+        referenceType: 'booking',
+        referenceId: updated.id,
+        idempotencyKey: `bkg_confirm:${updated.id}`,
+        variables: {
+          customerName: cust.fullName,
+          bookingReference: updated.reference,
+          speakerName: sp?.display_name || 'Assigned Speaker',
+          eventName: updated.event_name,
+          eventDate: updated.event_date,
+          eventLocation: [updated.venue_city, updated.venue_state].filter(Boolean).join(', ') || 'India',
+        },
+        db,
+      });
+    }
 
     sendJson(res, 200, { success: true, booking: formatBooking(updated, db, { includeDetails: true }) });
   });
@@ -803,14 +848,15 @@ export function registerBookingRoutes(router) {
     });
   });
 
-  // Admin: confirm booking after payment verification and generate invoice
+  // Admin/Sub-Admin: confirm booking after payment verification and generate invoice
   router.post('/api/bookings/:id/confirm', async (req, res, { params }) => {
-    const admin = requireRole(req, ROLES.SUPER_ADMIN);
+    const admin = requirePermission(req, 'bookings');
     const db = getDb();
     const row = db.prepare('SELECT * FROM booking_requests WHERE id = ?').get(params.id);
     if (!row) throw new AppError(404, 'Booking request not found');
-    if (row.status !== BOOKING_STATUS.PAYMENT_VERIFIED) {
-      throw new AppError(400, 'Booking can only be confirmed after payment is verified');
+    const paidRow = db.prepare('SELECT status FROM payment_requests WHERE booking_request_id = ?').get(params.id);
+    if (row.status !== BOOKING_STATUS.PAYMENT_VERIFIED && paidRow?.status !== 'CAPTURED') {
+      throw new AppError(400, 'Booking can only be confirmed after manual payment verification is complete.');
     }
 
     const now = nowIso();
@@ -880,6 +926,28 @@ export function registerBookingRoutes(router) {
 
       return tx.prepare('SELECT * FROM booking_requests WHERE id = ?').get(params.id);
     });
+
+    const cust = db.prepare('SELECT full_name AS fullName, email FROM profiles WHERE id = ?').get(updated.customer_id);
+    const sp = updated.selected_speaker_id ? db.prepare('SELECT display_name FROM speakers WHERE id = ?').get(updated.selected_speaker_id) : null;
+    if (cust?.email) {
+      await dispatchTemplateEmail({
+        templateKey: 'booking_confirmation',
+        to: cust.email,
+        recipientName: cust.fullName,
+        referenceType: 'booking',
+        referenceId: updated.id,
+        idempotencyKey: `bkg_confirm:${updated.id}`,
+        variables: {
+          customerName: cust.fullName,
+          bookingReference: updated.reference,
+          speakerName: sp?.display_name || 'Assigned Speaker',
+          eventName: updated.event_name,
+          eventDate: updated.event_date,
+          eventLocation: [updated.venue_city, updated.venue_state].filter(Boolean).join(', ') || 'India',
+        },
+        db,
+      });
+    }
 
     sendJson(res, 200, { success: true, booking: formatBooking(updated, db, { includeDetails: true }) });
   });

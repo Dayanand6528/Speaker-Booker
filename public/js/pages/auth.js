@@ -71,13 +71,13 @@ function brandPanelHtml(mode) {
         <span class="badge badge-light">${mode === 'login' ? 'Curated Keynote Bureau' : 'Join Speaker Booker'}</span>
         <h2>${mode === 'login' ? 'Sign in to book verified experts.' : 'Sign up for Speaker Booker.'}</h2>
         <p style="font-size:0.9rem;opacity:0.86;margin:0">
-          Every booking passes through our Admin curator to verify real speaker availability, session terms, and transparent pricing.
+          Every booking passes through our coordination team to verify real speaker availability, prepare a private quotation PDF, and confirm manually after payment verification.
         </p>
       </div>
       <div class="auth-brand-list">
-        <div>${icons.check} <strong>Verified speakers</strong> — private contacts protected</div>
-        <div>${icons.check} <strong>Admin-reviewed requests</strong> — no blind auto-booking</div>
-        <div>${icons.check} <strong>Server-verified payments</strong> &amp; printable GST invoices</div>
+        <div>${icons.check} <strong>Verified speakers</strong> — private contacts &amp; fees protected</div>
+        <div>${icons.check} <strong>Custom quotations</strong> — PDF download, accept or reject</div>
+        <div>${icons.check} <strong>Manual payment verification</strong> &amp; full refund ledger</div>
         <div>${icons.check} <strong>TOTP MFA &amp; OTP protection</strong> — DPDP Act 2023 ready</div>
       </div>
       <div style="font-size:0.78rem;opacity:0.68">

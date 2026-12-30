@@ -4,6 +4,7 @@ import { requireString, optionalString, requireDateString, requireEnum } from '.
 import { uuid } from '../utils/crypto.js';
 import { getAuthUser, hasRole, requireAuth } from '../middleware/auth.js';
 import { ROLES } from '../utils/constants.js';
+import { hasPermission, isAnyAdmin } from '../utils/permissions.js';
 import { logAdminActivity } from '../utils/workflow.js';
 
 const AVAIL_STATUSES = ['AVAILABLE', 'TENTATIVE', 'UNAVAILABLE', 'CONFIRMED'];
@@ -12,7 +13,7 @@ export function registerAvailabilityRoutes(router) {
   router.get('/api/availability', async (req, res, { query }) => {
     const db = getDb();
     const user = getAuthUser(req);
-    const isAdmin = hasRole(user, ROLES.SUPER_ADMIN);
+    const isAdmin = isAnyAdmin(user) && hasPermission(user, 'speakers');
     const speakerId = query.get('speakerId');
     const date = query.get('date');
     const isAvailable = query.get('isAvailable');
@@ -59,7 +60,7 @@ export function registerAvailabilityRoutes(router) {
     const speaker = db.prepare('SELECT id, profile_id, display_name FROM speakers WHERE id = ? AND soft_deleted_at IS NULL').get(speakerId);
     if (!speaker) throw new AppError(404, 'Speaker not found');
 
-    const isAdmin = hasRole(user, ROLES.SUPER_ADMIN);
+    const isAdmin = isAnyAdmin(user) && hasPermission(user, 'speakers');
     const canEdit = isAdmin || speaker.profile_id === user.id;
     if (!canEdit) throw new AppError(403, 'Not authorized to manage this speaker availability');
 
@@ -83,7 +84,7 @@ export function registerAvailabilityRoutes(router) {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(id, speakerId, date, startTime, endTime, timezone, isAvailable, status, note);
 
-    if (hasRole(user, ROLES.SUPER_ADMIN)) {
+    if (isAdmin) {
       logAdminActivity(db, {
         actorId: user.id,
         actorRole: user.role,
@@ -111,7 +112,7 @@ export function registerAvailabilityRoutes(router) {
     `).get(params.id);
     if (!row) throw new AppError(404, 'Availability slot not found');
 
-    const isAdmin = hasRole(user, ROLES.SUPER_ADMIN);
+    const isAdmin = isAnyAdmin(user) && hasPermission(user, 'speakers');
     const canEdit = isAdmin || row.profile_id === user.id;
     if (!canEdit) throw new AppError(403, 'Not authorized to update this slot');
     if (row.status === 'CONFIRMED' && !isAdmin) {
@@ -159,7 +160,7 @@ export function registerAvailabilityRoutes(router) {
       WHERE a.id = ?
     `).get(params.id);
     if (!row) throw new AppError(404, 'Availability slot not found');
-    const isAdmin = hasRole(user, ROLES.SUPER_ADMIN);
+    const isAdmin = isAnyAdmin(user) && hasPermission(user, 'speakers');
     const canEdit = isAdmin || row.profile_id === user.id;
     if (!canEdit) throw new AppError(403, 'Not authorized to delete this slot');
     if (row.status === 'CONFIRMED' && !isAdmin) {

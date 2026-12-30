@@ -3,7 +3,6 @@ import { store } from './store.js';
 import {
   categoryLabel,
   escapeHtml,
-  formatCurrency,
   formatDate,
   getInitials,
   icons,
@@ -47,7 +46,7 @@ export async function openQuickViewModal(idOrSlug) {
             ${s.ratingCount ? `<span class="badge badge-light">★ ${Number(s.ratingAverage).toFixed(2)}</span>` : ''}
           </div>
           <div style="font-size:1.1rem;font-weight:700">${escapeHtml(s.headline)}</div>
-          <div style="opacity:0.9;font-size:0.9rem;margin-top:0.2rem">${escapeHtml(s.feeRange)}</div>
+          <div style="opacity:0.9;font-size:0.86rem;margin-top:0.2rem">${escapeHtml(s.availabilityLabel || 'Available on Request')} • ${s.yearsOfExperience || 10}+ yrs experience</div>
         </div>
       </div>
 
@@ -55,8 +54,8 @@ export async function openQuickViewModal(idOrSlug) {
 
       <div class="kv-grid mb-2">
         <div class="kv-item"><span>Languages</span><strong>${escapeHtml((s.languages || []).join(', ') || 'English')}</strong></div>
-        <div class="kv-item"><span>Talks Completed</span><strong>${s.bookingCount || 0}</strong></div>
-        <div class="kv-item"><span>Next Open Window</span><strong>${nextSlot ? escapeHtml(formatDate(nextSlot.date)) : 'Ask curator'}</strong></div>
+        <div class="kv-item"><span>Location</span><strong>${escapeHtml([s.city, s.state].filter(Boolean).join(', ') || 'India')}</strong></div>
+        <div class="kv-item"><span>Next Open Window</span><strong>${nextSlot ? escapeHtml(formatDate(nextSlot.date)) : 'On Request'}</strong></div>
       </div>
 
       ${(s.presentationTopics || []).length
@@ -70,7 +69,7 @@ export async function openQuickViewModal(idOrSlug) {
         </div>
         <div class="flex-gap">
           <a href="/speakers/${escapeHtml(s.slug || s.id)}" class="btn btn-ghost btn-sm" id="qv-full" data-link>Full Profile →</a>
-          <a href="/request?speaker=${encodeURIComponent(s.slug || s.id)}" class="btn btn-primary btn-sm" id="qv-req" data-link>Request Booking</a>
+          <a href="/request?speaker=${encodeURIComponent(s.slug || s.id)}" class="btn btn-primary btn-sm" id="qv-req" data-link>Request a Quotation</a>
         </div>
       </div>
     `,
@@ -135,16 +134,16 @@ export async function openCompareModal() {
               ${selected.map((s) => `<td class="text-sm">${escapeHtml(s.headline)}</td>`).join('')}
             </tr>
             <tr>
-              <td>Fee Range</td>
-              ${selected.map((s) => `<td><strong style="color:var(--accent)">${escapeHtml(s.feeRange)}</strong></td>`).join('')}
+              <td>Experience</td>
+              ${selected.map((s) => `<td><strong>${s.yearsOfExperience || 10}+ yrs</strong></td>`).join('')}
             </tr>
             <tr>
-              <td>Rating</td>
-              ${selected.map((s) => `<td><strong>★ ${Number(s.ratingAverage || 0).toFixed(2)}</strong> <span class="text-subtle text-sm">(${s.ratingCount || 0})</span></td>`).join('')}
+              <td>Availability</td>
+              ${selected.map((s) => `<td><span class="badge badge-info">${escapeHtml(s.availabilityLabel || 'Available on Request')}</span></td>`).join('')}
             </tr>
             <tr>
-              <td>Confirmed Talks</td>
-              ${selected.map((s) => `<td><strong>${s.bookingCount || 0}</strong> engagements</td>`).join('')}
+              <td>Formats</td>
+              ${selected.map((s) => `<td class="text-sm">${escapeHtml((s.eventModes || ['offline', 'online']).join(', '))}</td>`).join('')}
             </tr>
             <tr>
               <td>Verification</td>
@@ -262,12 +261,12 @@ export async function openShortlistDrawer() {
               <div style="flex:1;min-width:0">
                 <a href="/speakers/${escapeHtml(s.slug || s.id)}" data-drawer-nav data-link><strong>${escapeHtml(s.name)}</strong></a>
                 <div class="text-subtle" style="font-size:0.78rem">${escapeHtml(s.headline)}</div>
-                <div class="text-sm mt-1"><strong>${escapeHtml(s.feeRange)}</strong></div>
+                <div class="text-sm mt-1"><span class="badge badge-neutral">${escapeHtml(s.availabilityLabel || 'Available on Request')}</span></div>
               </div>
               <button type="button" class="icon-btn" style="width:28px;height:28px" data-sl-remove="${escapeHtml(s.id)}" title="Remove">×</button>
             </div>
             <div class="flex-gap mt-2">
-              <a href="/request?speaker=${encodeURIComponent(s.slug || s.id)}" class="btn btn-primary btn-sm" style="flex:1" data-drawer-nav data-link>Request</a>
+              <a href="/request?speaker=${encodeURIComponent(s.slug || s.id)}" class="btn btn-primary btn-sm" style="flex:1" data-drawer-nav data-link>Request Quote</a>
               <button type="button" class="btn btn-secondary btn-sm" data-sl-compare="${escapeHtml(s.id)}">${store.isCompared(s.id) ? '✓ Compared' : '+ Compare'}</button>
             </div>
           </div>
@@ -333,17 +332,20 @@ export async function openCommandPalette({ navigate, user, toggleTheme }) {
     }
   }
 
+  const isAdminPanelUser = Boolean(user?.roles?.includes('SUPER_ADMIN') || user?.roles?.includes('SUB_ADMIN'));
   const baseItems = [
-    { group: 'Pages', label: 'Home', sub: 'Landing & Smart Speaker Matcher', action: () => navigate('/') },
-    { group: 'Pages', label: 'Explore Speakers', sub: 'Filter, sort, and compare verified experts', action: () => navigate('/speakers') },
-    { group: 'Pages', label: 'Request Booking', sub: 'Open 4-step event brief wizard', action: () => navigate('/request') },
+    { group: 'Pages', label: 'Home', sub: 'Overview & How Speaker Booking Works', action: () => navigate('/') },
+    { group: 'Pages', label: 'Speaker Directory', sub: 'Filter, browse, and compare verified speakers', action: () => navigate('/speakers') },
+    { group: 'Pages', label: 'Request a Quotation', sub: 'Submit event details for a custom quotation', action: () => navigate('/request') },
+    { group: 'Pages', label: 'About Us', sub: 'Our platform and curated workflow', action: () => navigate('/about') },
+    { group: 'Pages', label: 'Contact & Support', sub: 'Customer-care phone, email & hours', action: () => navigate('/contact') },
     ...(user
-      ? [{ group: 'Pages', label: 'My Bookings', sub: 'Track requests, payments & invoices', action: () => navigate('/my-bookings') }]
+      ? [{ group: 'Pages', label: 'My Dashboard', sub: 'Quotation requests, quotations, bookings, payments & refunds', action: () => navigate('/my-bookings') }]
       : [
-          { group: 'Pages', label: 'Sign In / Sign Up', sub: 'Access bookings, Admin Console, or create an account', action: () => navigate('/auth/login') },
+          { group: 'Pages', label: 'Sign In / Sign Up', sub: 'Access your dashboard or create an account', action: () => navigate('/auth/login') },
         ]),
-    ...(user?.roles?.includes('SUPER_ADMIN')
-      ? [{ group: 'Pages', label: 'Admin Console', sub: 'Kanban pipeline, analytics & speaker curation', action: () => navigate('/dashboard') }]
+    ...(isAdminPanelUser
+      ? [{ group: 'Pages', label: 'Admin Console', sub: 'Quotations, bookings, manual payments & refunds', action: () => navigate('/dashboard') }]
       : []),
     { group: 'Actions', label: 'Open Saved Shortlist', sub: `${store.getShortlist().length} saved speaker(s)`, action: () => openShortlistDrawer() },
     { group: 'Actions', label: 'Compare Selected Speakers', sub: `${store.getCompare().length}/3 selected`, action: () => openCompareModal() },
@@ -351,14 +353,14 @@ export async function openCommandPalette({ navigate, user, toggleTheme }) {
     ...speakers.map((s) => ({
       group: 'Speakers',
       label: s.name,
-      sub: `${s.headline} • ${s.city || 'India'} • ${formatCurrency(s.feeRangeMin)}`,
+      sub: `${s.headline} • ${[s.city, s.state].filter(Boolean).join(', ') || 'India'}`,
       action: () => navigate(`/speakers/${s.slug || s.id}`),
     })),
     ...bookings.map((b) => ({
       group: 'Bookings',
       label: `${b.reference} — ${b.eventName}`,
       sub: `${b.status.replace(/_/g, ' ')} • ${b.venueCity || 'TBD'}`,
-      action: () => navigate(user?.roles?.includes('SUPER_ADMIN') ? '/dashboard' : '/my-bookings'),
+      action: () => navigate(isAdminPanelUser ? '/dashboard' : '/my-bookings'),
     })),
   ];
 

@@ -23,6 +23,7 @@ import { AUTH_COOKIE_NAME, extractToken, loadUserProfile, requireAuth } from '..
 import { NOTIFICATION_TYPE, ROLES } from '../utils/constants.js';
 import { createNotification, notifyAdmins } from '../utils/workflow.js';
 import { sendAccountDeleteOtpEmail, sendPasswordResetEmail } from '../utils/mailer.js';
+import { dispatchTemplateEmail } from '../utils/email-service.js';
 import { decryptField, encryptField, recordEncryptionMetadata } from '../utils/encryption.js';
 
 function authCookie(token) {
@@ -202,10 +203,10 @@ export function registerAuthRoutes(router) {
 
       if (existing) {
         const roles = db.prepare('SELECT role FROM user_roles WHERE profile_id = ? AND is_active = 1').all(existing.id).map((r) => r.role);
-        // SECURITY RULE: Never allow OAuth sign-in into Admin accounts (require password + MFA)
-        if (roles.includes(ROLES.SUPER_ADMIN)) {
+        // SECURITY RULE: Never allow OAuth sign-in into Admin/Sub-Admin accounts (require password + MFA)
+        if (roles.includes(ROLES.SUPER_ADMIN) || roles.includes(ROLES.SUB_ADMIN)) {
           logSecurityEvent(db, { eventType: 'OAUTH_ADMIN_LOGIN_BLOCKED', severity: 'HIGH', ipAddress: ip, userId: existing.id, email, path: '/api/auth/oauth/github/callback' });
-          redirectWithAuthError(res, 'Admin accounts must sign in using email, password, and MFA.');
+          redirectWithAuthError(res, 'Admin and Sub-Admin accounts must sign in using email and password.');
           return;
         }
         if (existing.user_status !== 'ACTIVE') {
@@ -474,6 +475,17 @@ export function registerAuthRoutes(router) {
 
     const user = loadUserProfile(userId);
     const token = signJwt({ sub: user.id, email: user.email, roles: user.roles, ver: user.tokenVersion });
+    // Best-effort welcome email (logged in email_logs, idempotent)
+    dispatchTemplateEmail({
+      templateKey: 'customer_registration',
+      to: user.email,
+      recipientName: user.fullName,
+      referenceType: 'profile',
+      referenceId: user.id,
+      idempotencyKey: `cust_reg:${user.id}`,
+      variables: { customerName: user.fullName },
+      db,
+    }).catch(() => {});
     sendJson(res, 201, { success: true, user, token }, { 'Set-Cookie': authCookie(token) });
   });
 

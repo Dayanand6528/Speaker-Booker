@@ -2,18 +2,9 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { getDb, runInTransaction, nowIso } from './database.js';
 import { deterministicUuid, hashPassword } from '../utils/crypto.js';
-import {
-  ROLES,
-  SPEAKER_CATEGORIES,
-  SPEAKER_STATUS,
-  VERIFICATION_STATUS,
-  BOOKING_STATUS,
-  ALLOCATION_STATUS,
-  PAYMENT_STATUS,
-  TRANSACTION_STATUS,
-  INVOICE_STATUS,
-  NOTIFICATION_TYPE,
-} from '../utils/constants.js';
+import { ROLES, SPEAKER_CATEGORIES, SPEAKER_STATUS, VERIFICATION_STATUS, BOOKING_STATUS, ALLOCATION_STATUS, PAYMENT_STATUS, TRANSACTION_STATUS, INVOICE_STATUS, NOTIFICATION_TYPE } from '../utils/constants.js';
+import { PERMISSION_DEFINITIONS } from '../utils/permissions.js';
+import { ensureDefaultEmailTemplates } from '../utils/email-service.js';
 
 function futureDate(daysAhead) {
   const d = new Date();
@@ -753,8 +744,110 @@ export function seedDatabase({ force = false } = {}) {
     // Mark seeded TEDx speakers
     db.prepare(`UPDATE speakers SET is_tedx_speaker = 1, tedx_talks = 'Independent TEDx keynote talk verified by bureau.' WHERE slug IN ('dr-ananya-rao', 'prof-daniel-kim', 'maya-chen')`).run();
 
+    ensurePlatformSeedData(db);
+
     return { seeded: true, speakers: speakerIds.length, bookings: 4 };
   });
+}
+
+// Purely additive & idempotent bootstrap for permissions, 3 individual sub-admins,
+// 17 email templates, and customer-care settings. Never overwrites existing accounts/passwords!
+export function ensurePlatformSeedData(db = getDb()) {
+  const now = nowIso();
+
+  // 1. Ensure 8 permission definitions
+  const insPerm = db.prepare(`INSERT OR IGNORE INTO permissions (key, name, description) VALUES (?, ?, ?)`);
+  for (const p of PERMISSION_DEFINITIONS) {
+    insPerm.run(p.key, p.name, p.description);
+  }
+
+  // 2. Ensure 17 reusable email templates
+  ensureDefaultEmailTemplates(db);
+
+  // 3. Ensure editable customer-care & quotation defaults (INSERT OR IGNORE never overwrites Admin edits)
+  const insSetting = db.prepare(`
+    INSERT OR IGNORE INTO platform_settings (id, key, value_json, description, updated_at)
+    VALUES (?, ?, ?, ?, ?)
+  `);
+  [
+    ['organization_name', 'Speaker Booker', 'Organization display name on emails and PDFs'],
+    ['customer_care_email', 'support@speakerbooker.in', 'Customer-care email included in payment instructions'],
+    ['customer_care_phone', '+91 98200 10001', 'Customer-care phone included in payment instructions'],
+    ['support_hours', 'Mon–Sat, 9:30 AM – 6:30 PM IST', 'Customer-care working hours'],
+    ['office_city', 'New Delhi, India', 'Office city shown on Contact & footer'],
+    ['accepted_payment_methods', 'NEFT / RTGS / IMPS Bank Transfer, UPI, Cheque (coordinated via Customer Care)', 'Accepted manual payment methods'],
+    ['payment_instructions', 'Please contact our customer-care team with your booking reference and quotation number to receive payment instructions. After payment is made, submit your reference number or upload payment proof in your dashboard for manual verification.', 'Instructions sent in payment instruction emails'],
+    ['default_tax_percent', 18, 'Default GST percentage pre-filled on draft quotations'],
+  ].forEach(([key, val, desc]) => {
+    insSetting.run(deterministicUuid(`setting:${key}`), key, JSON.stringify(val), desc, now);
+  });
+
+  // 4. Mark top 4 active speakers featured if none marked yet
+  const featCount = db.prepare('SELECT COUNT(*) AS c FROM speakers WHERE is_featured = 1 AND soft_deleted_at IS NULL').get().c;
+  if (featCount === 0) {
+    db.prepare(`
+      UPDATE speakers SET is_featured = 1
+      WHERE id IN (
+        SELECT id FROM speakers WHERE is_public = 1 AND speaker_status = 'ACTIVE' AND soft_deleted_at IS NULL
+        ORDER BY rating_average DESC LIMIT 4
+      )
+    `).run();
+  }
+
+  // 5. Ensure the 3 individually authenticated Sub-Admin accounts exist (never modifies existing users!)
+  const subAdmins = [
+    {
+      email: 'daughter@speakerbooker.com',
+      fullName: 'Sub-Admin (Daughter)',
+      jobTitle: 'Operations & Quotation Coordinator',
+      defaultPerms: ['speakers', 'customers', 'quotations', 'bookings', 'emails'],
+    },
+    {
+      email: 'rudraksh@speakerbooker.com',
+      fullName: 'Rudraksh',
+      jobTitle: 'Speaker & Booking Coordinator',
+      defaultPerms: ['speakers', 'quotations', 'bookings', 'payments'],
+    },
+    {
+      email: 'dayanand@speakerbooker.com',
+      fullName: 'Dayanand',
+      jobTitle: 'Accounts & Verification Coordinator',
+      defaultPerms: ['customers', 'quotations', 'payments', 'refunds', 'reports'],
+    },
+  ];
+
+  const defaultPwHash = hashPassword(process.env.SUB_ADMIN_DEFAULT_PASSWORD || 'SubAdmin@1234');
+  for (const sa of subAdmins) {
+    const existing = db.prepare('SELECT id FROM profiles WHERE email = ?').get(sa.email);
+    const id = existing ? existing.id : deterministicUuid(`profile:${sa.email}`);
+    if (!existing) {
+      db.prepare(`
+        INSERT OR IGNORE INTO profiles (
+          id, email, password_hash, full_name, job_title, company_name, organization,
+          is_email_verified, user_status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, 'Speaker Booker', 'Speaker Booker Bureau', 1, 'ACTIVE', ?, ?)
+      `).run(id, sa.email, defaultPwHash, sa.fullName, sa.jobTitle, now, now);
+
+      db.prepare(`
+        INSERT OR IGNORE INTO user_roles (id, profile_id, role, is_active, assigned_at)
+        VALUES (?, ?, ?, 1, ?)
+      `).run(deterministicUuid(`role:${sa.email}:SUB_ADMIN`), id, ROLES.SUB_ADMIN, now);
+
+      const insSubPerm = db.prepare(`
+        INSERT OR IGNORE INTO sub_admin_permissions (id, profile_id, permission_key, granted, updated_at)
+        VALUES (?, ?, ?, ?, ?)
+      `);
+      for (const p of PERMISSION_DEFINITIONS) {
+        insSubPerm.run(
+          deterministicUuid(`subperm:${sa.email}:${p.key}`),
+          id,
+          p.key,
+          sa.defaultPerms.includes(p.key) ? 1 : 0,
+          now
+        );
+      }
+    }
+  }
 }
 
 // Allow running directly: `node src/db/seed.js`

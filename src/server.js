@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
 import { getDb, closeDb } from './db/database.js';
-import { seedDatabase } from './db/seed.js';
+import { seedDatabase, ensurePlatformSeedData } from './db/seed.js';
 import { ensurePgReady, flushSyncOutbox, isPgSyncEnabled, pullSyncDelta } from './db/pg-sync.js';
 import { closePgPool } from './db/pg-client.js';
 import { AppError, createRouter, getClientIp, sendHtml, sendJson, serveStaticFile } from './utils/http.js';
@@ -19,6 +19,8 @@ import { registerNotificationRoutes } from './routes/notifications.js';
 import { registerDashboardRoutes } from './routes/dashboard.js';
 import { registerSupportRoutes } from './routes/support.js';
 import { registerAdminRoutes } from './routes/admin.js';
+import { registerQuotationRoutes } from './routes/quotations.js';
+import { registerSubAdminRoutes } from './routes/subadmins.js';
 
 export function buildRouter() {
   const router = createRouter();
@@ -26,6 +28,8 @@ export function buildRouter() {
   registerAuthRoutes(router);
   registerSpeakerRoutes(router);
   registerAvailabilityRoutes(router);
+  registerQuotationRoutes(router);
+  registerSubAdminRoutes(router);
   registerBookingRoutes(router);
   registerPaymentRoutes(router);
   registerWebhookRoutes(router);
@@ -36,13 +40,14 @@ export function buildRouter() {
 }
 
 export function createServer({ dbPath = config.dbPath, autoSeed = config.autoSeed, quiet = false } = {}) {
-  getDb(dbPath);
+  const db = getDb(dbPath);
   if (autoSeed && !isPgSyncEnabled()) {
     const seedRes = seedDatabase({ force: false });
     if (seedRes.seeded && !quiet) {
       console.log(`[db] Seeded sample data (${seedRes.speakers} speakers, ${seedRes.bookings} bookings)`);
     }
   }
+  ensurePlatformSeedData(db);
 
   const router = buildRouter();
   const indexHtmlPath = path.join(config.publicDir, 'index.html');

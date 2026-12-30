@@ -692,6 +692,245 @@ function applyMigrations(db) {
     CREATE INDEX IF NOT EXISTS idx_enc_meta_table_col ON encryption_metadata(table_name, column_name);
   `);
   ensureEncryptionKeyRegistry(db);
+
+  // ========================================================================
+  // Migration 005: Quotation Workflow, Manual Payments, Refunds, Sub-Admins & Emails
+  // ========================================================================
+  ensureColumn(db, 'speakers', 'industries_json', "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn(db, 'speakers', 'awards_json', "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn(db, 'speakers', 'preferred_formats_json', "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn(db, 'speakers', 'availability_label', "TEXT NOT NULL DEFAULT 'Available on Request'");
+  ensureColumn(db, 'speakers', 'event_modes_json', "TEXT NOT NULL DEFAULT '[\"offline\",\"online\"]'");
+  ensureColumn(db, 'speakers', 'is_featured', 'INTEGER NOT NULL DEFAULT 0');
+
+  ensureColumn(db, 'booking_requests', 'request_source', "TEXT NOT NULL DEFAULT 'DIRECT'");
+  ensureColumn(db, 'payment_requests', 'quotation_id', 'TEXT');
+  ensureColumn(db, 'payment_requests', 'expected_amount', 'REAL');
+  ensureColumn(db, 'payment_requests', 'amount_received', 'REAL');
+  ensureColumn(db, 'payment_requests', 'payment_date', 'TEXT');
+  ensureColumn(db, 'payment_requests', 'transaction_reference', 'TEXT');
+  ensureColumn(db, 'payment_requests', 'verified_by_id', 'TEXT');
+  ensureColumn(db, 'payment_requests', 'verified_at', 'TEXT');
+  ensureColumn(db, 'payment_requests', 'admin_remarks', 'TEXT');
+  ensureColumn(db, 'payment_requests', 'proof_url', 'TEXT');
+
+  ensureColumn(db, 'refund_requests', 'payment_id', 'TEXT');
+  ensureColumn(db, 'refund_requests', 'requested_amount', 'REAL');
+  ensureColumn(db, 'refund_requests', 'approved_amount', 'REAL');
+  ensureColumn(db, 'refund_requests', 'refund_txn_ref', 'TEXT');
+  ensureColumn(db, 'refund_requests', 'description', 'TEXT');
+  ensureColumn(db, 'refund_requests', 'attachment_url', 'TEXT');
+  ensureColumn(db, 'refund_requests', 'admin_notes', 'TEXT');
+  ensureColumn(db, 'refund_requests', 'assigned_admin_id', 'TEXT');
+  ensureColumn(db, 'refund_requests', 'updated_at', 'TEXT');
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS permissions (
+      key TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      description TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS sub_admin_permissions (
+      id TEXT PRIMARY KEY,
+      profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      permission_key TEXT NOT NULL REFERENCES permissions(key) ON DELETE CASCADE,
+      granted INTEGER NOT NULL DEFAULT 0,
+      updated_by_id TEXT,
+      updated_at TEXT NOT NULL,
+      UNIQUE(profile_id, permission_key)
+    );
+    CREATE INDEX IF NOT EXISTS idx_sap_profile ON sub_admin_permissions(profile_id);
+
+    CREATE TABLE IF NOT EXISTS quotation_requests (
+      id TEXT PRIMARY KEY,
+      reference TEXT NOT NULL UNIQUE,
+      customer_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE RESTRICT,
+      speaker_id TEXT REFERENCES speakers(id) ON DELETE SET NULL,
+      customer_name TEXT NOT NULL,
+      organization_name TEXT,
+      email TEXT NOT NULL,
+      phone TEXT,
+      event_name TEXT NOT NULL,
+      event_type TEXT NOT NULL,
+      event_date TEXT NOT NULL,
+      event_location TEXT,
+      event_state TEXT,
+      event_mode TEXT NOT NULL DEFAULT 'offline',
+      event_duration_min INTEGER,
+      expected_audience INTEGER,
+      topic_required TEXT,
+      additional_requirements TEXT,
+      message TEXT,
+      status TEXT NOT NULL DEFAULT 'Pending Admin Review',
+      assigned_admin_id TEXT,
+      booking_request_id TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_qr_customer ON quotation_requests(customer_id);
+    CREATE INDEX IF NOT EXISTS idx_qr_status ON quotation_requests(status);
+
+    CREATE TABLE IF NOT EXISTS quotation_request_speakers (
+      id TEXT PRIMARY KEY,
+      quotation_request_id TEXT NOT NULL REFERENCES quotation_requests(id) ON DELETE CASCADE,
+      speaker_id TEXT NOT NULL REFERENCES speakers(id) ON DELETE CASCADE,
+      UNIQUE(quotation_request_id, speaker_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS quotations (
+      id TEXT PRIMARY KEY,
+      quotation_number TEXT NOT NULL UNIQUE,
+      quotation_request_id TEXT REFERENCES quotation_requests(id) ON DELETE SET NULL,
+      customer_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE RESTRICT,
+      speaker_id TEXT REFERENCES speakers(id) ON DELETE SET NULL,
+      booking_request_id TEXT,
+      event_name TEXT NOT NULL,
+      event_type TEXT,
+      event_date TEXT,
+      event_location TEXT,
+      event_mode TEXT,
+      speaker_fee REAL NOT NULL DEFAULT 0,
+      travel_charges REAL NOT NULL DEFAULT 0,
+      accommodation_charges REAL NOT NULL DEFAULT 0,
+      other_charges REAL NOT NULL DEFAULT 0,
+      tax_percent REAL NOT NULL DEFAULT 18,
+      tax_amount REAL NOT NULL DEFAULT 0,
+      final_amount REAL NOT NULL DEFAULT 0,
+      currency TEXT NOT NULL DEFAULT 'INR',
+      validity_date TEXT,
+      terms TEXT,
+      additional_instructions TEXT,
+      status TEXT NOT NULL DEFAULT 'Draft',
+      sent_at TEXT,
+      viewed_at TEXT,
+      responded_at TEXT,
+      customer_note TEXT,
+      created_by_id TEXT,
+      updated_by_id TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_q_customer ON quotations(customer_id);
+    CREATE INDEX IF NOT EXISTS idx_q_status ON quotations(status);
+
+    CREATE TABLE IF NOT EXISTS quotation_items (
+      id TEXT PRIMARY KEY,
+      quotation_id TEXT NOT NULL REFERENCES quotations(id) ON DELETE CASCADE,
+      label TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'fee',
+      amount REAL NOT NULL DEFAULT 0,
+      sort_order INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS quotation_status_history (
+      id TEXT PRIMARY KEY,
+      quotation_id TEXT,
+      quotation_request_id TEXT,
+      from_status TEXT,
+      to_status TEXT NOT NULL,
+      actor_id TEXT,
+      actor_role TEXT,
+      remarks TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_qsh_qid ON quotation_status_history(quotation_id);
+    CREATE INDEX IF NOT EXISTS idx_qsh_qrid ON quotation_status_history(quotation_request_id);
+
+    CREATE TABLE IF NOT EXISTS payment_instruction_requests (
+      id TEXT PRIMARY KEY,
+      booking_request_id TEXT NOT NULL REFERENCES booking_requests(id) ON DELETE CASCADE,
+      quotation_id TEXT,
+      customer_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE RESTRICT,
+      expected_amount REAL NOT NULL DEFAULT 0,
+      currency TEXT NOT NULL DEFAULT 'INR',
+      customer_care_email TEXT,
+      customer_care_phone TEXT,
+      organization_name TEXT,
+      accepted_methods TEXT,
+      instructions TEXT,
+      status TEXT NOT NULL DEFAULT 'SENT',
+      email_sent_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS payment_verification_history (
+      id TEXT PRIMARY KEY,
+      payment_request_id TEXT NOT NULL REFERENCES payment_requests(id) ON DELETE CASCADE,
+      booking_request_id TEXT,
+      from_status TEXT,
+      to_status TEXT NOT NULL,
+      amount_received REAL,
+      payment_method TEXT,
+      transaction_reference TEXT,
+      remarks TEXT,
+      actor_id TEXT,
+      actor_role TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_pvh_pr ON payment_verification_history(payment_request_id);
+
+    CREATE TABLE IF NOT EXISTS payment_attachments (
+      id TEXT PRIMARY KEY,
+      payment_request_id TEXT,
+      refund_request_id TEXT,
+      booking_request_id TEXT,
+      speaker_id TEXT,
+      uploaded_by_id TEXT,
+      file_path TEXT NOT NULL,
+      file_name TEXT NOT NULL,
+      mime_type TEXT NOT NULL,
+      size_bytes INTEGER NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'payment_proof',
+      is_private INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS refund_status_history (
+      id TEXT PRIMARY KEY,
+      refund_request_id TEXT NOT NULL REFERENCES refund_requests(id) ON DELETE CASCADE,
+      booking_request_id TEXT,
+      from_status TEXT,
+      to_status TEXT NOT NULL,
+      actor_id TEXT,
+      actor_role TEXT,
+      remarks TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_rsh_rr ON refund_status_history(refund_request_id);
+
+    CREATE TABLE IF NOT EXISTS email_templates (
+      id TEXT PRIMARY KEY,
+      template_key TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      body_text TEXT NOT NULL,
+      updated_by_id TEXT,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS email_logs (
+      id TEXT PRIMARY KEY,
+      template_key TEXT NOT NULL,
+      recipient_email TEXT NOT NULL,
+      recipient_name TEXT,
+      subject TEXT NOT NULL,
+      body_text TEXT,
+      body_html TEXT,
+      reference_type TEXT,
+      reference_id TEXT,
+      idempotency_key TEXT UNIQUE,
+      status TEXT NOT NULL DEFAULT 'QUEUED',
+      error_message TEXT,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      sent_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_el_status ON email_logs(status);
+    CREATE INDEX IF NOT EXISTS idx_el_created ON email_logs(created_at);
+  `);
 }
 
 export function closeDb() {

@@ -16,6 +16,7 @@ import { checkRateLimit, validateSafeExternalUrl } from '../utils/security.js';
 import { slugify, uuid } from '../utils/crypto.js';
 import { getAuthUser, hasRole, requireAuth, requireRole } from '../middleware/auth.js';
 import { ROLES, SPEAKER_STATUS, VERIFICATION_STATUS } from '../utils/constants.js';
+import { hasPermission, isAnyAdmin, requirePermission } from '../utils/permissions.js';
 import { logAdminActivity } from '../utils/workflow.js';
 import { decryptField, encryptField, recordEncryptionMetadata } from '../utils/encryption.js';
 
@@ -29,14 +30,10 @@ function formatSpeaker(row, db, { includeDetails = false, isAdmin = false } = {}
   const previousEngagements = parseJsonSafe(row.previous_engagements_json, []);
   const socialLinks = parseJsonSafe(row.social_links_json, {});
 
-  const feeMin = row.fee_range_min;
-  const feeMax = row.fee_range_max;
-  const feeRange =
-    feeMin && feeMax
-      ? `${row.currency} ${Number(feeMin).toLocaleString('en-IN')} – ${Number(feeMax).toLocaleString('en-IN')}`
-      : feeMin
-        ? `From ${row.currency} ${Number(feeMin).toLocaleString('en-IN')}`
-        : 'Custom quote';
+  const industries = parseJsonSafe(row.industries_json, []);
+  const awards = parseJsonSafe(row.awards_json, []);
+  const preferredFormats = parseJsonSafe(row.preferred_formats_json, []);
+  const eventModes = parseJsonSafe(row.event_modes_json, ['offline', 'online']);
 
   const base = {
     id: row.id,
@@ -53,13 +50,17 @@ function formatSpeaker(row, db, { includeDetails = false, isAdmin = false } = {}
     expertise: expertiseAreas,
     languages,
     presentationTopics,
+    organizations,
+    industries,
+    awards,
+    preferredFormats,
+    eventModes,
+    audienceTypes,
+    previousEngagements,
     isTedxSpeaker: Boolean(row.is_tedx_speaker),
     tedxTalks: row.tedx_talks || null,
     yearsOfExperience: row.years_of_experience ?? 10,
     education: row.education || null,
-    organizations,
-    audienceTypes,
-    previousEngagements,
     websiteUrl: row.website_url || null,
     socialLinks,
     publicContactEmail: row.public_contact_email || null,
@@ -67,13 +68,8 @@ function formatSpeaker(row, db, { includeDetails = false, isAdmin = false } = {}
     verificationStatus: row.verification_status,
     speakerStatus: row.speaker_status,
     isPublic: Boolean(row.is_public),
-    feeRangeMin: feeMin,
-    feeRangeMax: feeMax,
-    feeRange,
-    hourlyRate: (isAdmin || Boolean(row.show_public_payment_details ?? 1)) ? (row.hourly_rate ?? null) : null,
-    publicPaymentDetails: (isAdmin || Boolean(row.show_public_payment_details ?? 1)) ? (row.public_payment_details || null) : null,
-    showPublicPaymentDetails: Boolean(row.show_public_payment_details ?? 1),
-    currency: row.currency,
+    isFeatured: Boolean(row.is_featured),
+    availabilityLabel: row.availability_label || 'Available on Request',
     photoUrl: row.photo_url || null,
     heroImageUrl: row.hero_image_url || null,
     videoUrl: row.video_url || null,
@@ -87,8 +83,24 @@ function formatSpeaker(row, db, { includeDetails = false, isAdmin = false } = {}
     createdAt: row.created_at,
   };
 
-  // STRICT PRIVACY: private speaker contacts, pricing notes, and payout credentials are NEVER returned on public endpoints.
+  // STRICT PRIVACY & BUSINESS RULE:
+  // Speaker fees, hourly rates, payment terms, private contacts, pricing notes, and payout credentials
+  // are NEVER exposed on any public page or public API response! Admin/Sub-Admin only.
   if (isAdmin) {
+    const feeMin = row.fee_range_min;
+    const feeMax = row.fee_range_max;
+    base.feeRangeMin = feeMin;
+    base.feeRangeMax = feeMax;
+    base.feeRange =
+      feeMin && feeMax
+        ? `${row.currency} ${Number(feeMin).toLocaleString('en-IN')} – ${Number(feeMax).toLocaleString('en-IN')}`
+        : feeMin
+          ? `From ${row.currency} ${Number(feeMin).toLocaleString('en-IN')}`
+          : 'Not set';
+    base.hourlyRate = row.hourly_rate ?? null;
+    base.publicPaymentDetails = row.public_payment_details || null;
+    base.showPublicPaymentDetails = Boolean(row.show_public_payment_details ?? 0);
+    base.currency = row.currency;
     base.adminContactEmail = decryptField(row.admin_contact_email, { table: 'speakers', column: 'admin_contact_email' }) || null;
     base.adminContactPhone = decryptField(row.admin_contact_phone, { table: 'speakers', column: 'admin_contact_phone' }) || null;
     base.adminPricingNotes = decryptField(row.admin_pricing_notes, { table: 'speakers', column: 'admin_pricing_notes' }) || null;
@@ -139,7 +151,7 @@ function formatSpeaker(row, db, { includeDetails = false, isAdmin = false } = {}
 export function registerSpeakerRoutes(router) {
   router.get('/api/speakers/categories', async (req, res) => {
     const user = getAuthUser(req);
-    const isAdmin = hasRole(user, ROLES.SUPER_ADMIN);
+    const isAdmin = isAnyAdmin(user) && hasPermission(user, 'speakers');
     const db = getDb();
     const where = isAdmin ? '' : 'WHERE c.is_active = 1';
     const rows = db.prepare(`
@@ -156,9 +168,9 @@ export function registerSpeakerRoutes(router) {
     sendJson(res, 200, { categories: rows });
   });
 
-  // Admin: create custom category
+  // Admin/Sub-Admin: create custom category
   router.post('/api/speakers/categories', async (req, res) => {
-    const admin = requireRole(req, ROLES.SUPER_ADMIN);
+    const admin = requirePermission(req, 'speakers');
     const body = await readJsonBody(req);
     const name = requireString(body.name, 'name', { min: 2, max: 100 });
     const description = optionalString(body.description, 'description', 400);
@@ -189,9 +201,9 @@ export function registerSpeakerRoutes(router) {
     sendJson(res, 201, { success: true, category: { id, code, name, slug, description, icon, sortOrder: maxOrder + 1, isActive: true, speakerCount: 0 } });
   });
 
-  // Admin: toggle/update category
+  // Admin/Sub-Admin: toggle/update category
   router.patch('/api/speakers/categories/:id', async (req, res, { params }) => {
-    const admin = requireRole(req, ROLES.SUPER_ADMIN);
+    const admin = requirePermission(req, 'speakers');
     const body = await readJsonBody(req);
     const db = getDb();
     const existing = db.prepare('SELECT * FROM speaker_categories WHERE id = ?').get(params.id);
@@ -213,18 +225,31 @@ export function registerSpeakerRoutes(router) {
     if (query.get('search')) {
       checkRateLimit(`search:${ip}`, { max: 90, windowMs: 60_000, db, ip, userId: user?.id || null, path: '/api/speakers' });
     }
-    const isAdmin = hasRole(user, ROLES.SUPER_ADMIN);
+    const isAdmin = isAnyAdmin(user) && hasPermission(user, 'speakers');
     const includeAll = isAdmin && query.get('all') === 'true';
 
     const category = query.get('category')?.trim() || '';
     const topic = query.get('topic')?.trim() || '';
+    const expertise = query.get('expertise')?.trim() || '';
+    const industry = query.get('industry')?.trim() || '';
+    const mode = query.get('mode')?.trim().toLowerCase() || '';
+    const availability = query.get('availability')?.trim().toLowerCase() || '';
+    const featured = query.get('featured');
     const search = query.get('search')?.trim() || '';
     const city = query.get('city')?.trim() || '';
     const state = query.get('state')?.trim() || '';
     const language = query.get('language')?.trim() || '';
-    const minExperience = query.get('minExperience');
-    const minFee = query.get('minFee');
-    const maxFee = query.get('maxFee');
+    const minExperience = query.get('minExperience') || query.get('minExp');
+    const eventType = query.get('eventType')?.trim().toLowerCase() || '';
+    const sortBy = query.get('sort')?.trim().toLowerCase() || 'popular';
+    const rawPageStr = query.get('page');
+    const rawLimitStr = query.get('limit');
+    const paginate = Boolean((rawPageStr && rawPageStr.trim() !== '') || (rawLimitStr && rawLimitStr.trim() !== ''));
+    const rawPage = rawPageStr ? Number(rawPageStr) : 1;
+    const rawLimit = rawLimitStr ? Number(rawLimitStr) : 12;
+    const page = Number.isFinite(rawPage) ? Math.max(1, Math.floor(rawPage)) : 1;
+    const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, Math.floor(rawLimit))) : 12;
+    const offset = (page - 1) * limit;
     const tedx = query.get('tedx');
     const verified = query.get('verified');
 
@@ -269,13 +294,29 @@ export function registerSpeakerRoutes(router) {
       conditions.push(`(LOWER(COALESCE(s.presentation_topics_json, '[]')) LIKE ? OR LOWER(COALESCE(s.expertise_areas_json, '[]')) LIKE ?)`);
       params.push(likeTopic, likeTopic);
     }
-    if (minFee !== null && minFee !== '' && Number.isFinite(Number(minFee)) && Number(minFee) >= 0) {
-      conditions.push('COALESCE(s.fee_range_max, s.fee_range_min, 0) >= ?');
-      params.push(Number(minFee));
+    if (expertise) {
+      conditions.push(`LOWER(COALESCE(s.expertise_areas_json, '[]')) LIKE ?`);
+      params.push(`%${expertise.toLowerCase()}%`);
     }
-    if (maxFee !== null && maxFee !== '' && Number.isFinite(Number(maxFee)) && Number(maxFee) >= 0) {
-      conditions.push('COALESCE(s.fee_range_min, 0) <= ?');
-      params.push(Number(maxFee));
+    if (industry) {
+      conditions.push(`(LOWER(COALESCE(s.industries_json, '[]')) LIKE ? OR LOWER(COALESCE(s.organizations_json, '[]')) LIKE ?)`);
+      params.push(`%${industry.toLowerCase()}%`, `%${industry.toLowerCase()}%`);
+    }
+    if (mode && ['online', 'offline', 'hybrid'].includes(mode)) {
+      conditions.push(`LOWER(COALESCE(s.event_modes_json, '["offline","online"]')) LIKE ?`);
+      params.push(`%${mode}%`);
+    }
+    if (eventType) {
+      const likeEt = `%${eventType}%`;
+      conditions.push(`(LOWER(COALESCE(s.preferred_formats_json, '[]')) LIKE ? OR LOWER(COALESCE(s.presentation_topics_json, '[]')) LIKE ? OR LOWER(COALESCE(s.short_bio, '')) LIKE ? OR LOWER(COALESCE(s.headline, '')) LIKE ?)`);
+      params.push(likeEt, likeEt, likeEt, likeEt);
+    }
+    if (availability) {
+      conditions.push(`LOWER(COALESCE(s.availability_label, 'Available on Request')) LIKE ?`);
+      params.push(`%${availability}%`);
+    }
+    if (featured === 'true') {
+      conditions.push('s.is_featured = 1');
     }
     if (search) {
       const like = `%${search.toLowerCase()}%`;
@@ -292,11 +333,19 @@ export function registerSpeakerRoutes(router) {
     }
 
     const whereClause = `WHERE ${conditions.join(' AND ')}`;
-    const rows = db.prepare(`
-      SELECT s.* FROM speakers s
-      ${whereClause}
-      ORDER BY s.rating_average DESC, s.booking_count DESC, s.created_at DESC
-    `).all(...params);
+    const orderClause =
+      sortBy === 'name'
+        ? 'ORDER BY LOWER(s.display_name) ASC'
+        : sortBy === 'experience'
+          ? 'ORDER BY COALESCE(s.years_of_experience, 0) DESC, LOWER(s.display_name) ASC'
+          : sortBy === 'newest'
+            ? 'ORDER BY s.created_at DESC'
+            : 'ORDER BY s.is_featured DESC, s.rating_average DESC, s.booking_count DESC, s.created_at DESC';
+
+    const total = db.prepare(`SELECT COUNT(*) AS c FROM speakers s ${whereClause}`).get(...params).c;
+    const rows = paginate
+      ? db.prepare(`SELECT s.* FROM speakers s ${whereClause} ${orderClause} LIMIT ? OFFSET ?`).all(...params, limit, offset)
+      : db.prepare(`SELECT s.* FROM speakers s ${whereClause} ${orderClause}`).all(...params);
 
     const cities = db.prepare(`
       SELECT DISTINCT city FROM speakers WHERE city IS NOT NULL AND city != '' AND is_public = 1 AND speaker_status = 'ACTIVE' AND soft_deleted_at IS NULL ORDER BY city ASC
@@ -304,19 +353,26 @@ export function registerSpeakerRoutes(router) {
 
     const languagesSet = new Set();
     const topicsSet = new Set();
-    db.prepare(`SELECT languages_json, presentation_topics_json, expertise_areas_json FROM speakers WHERE is_public = 1 AND speaker_status = 'ACTIVE' AND soft_deleted_at IS NULL`).all()
+    const expertiseSet = new Set();
+    const industriesSet = new Set();
+    db.prepare(`SELECT languages_json, presentation_topics_json, expertise_areas_json, industries_json, organizations_json FROM speakers WHERE is_public = 1 AND speaker_status = 'ACTIVE' AND soft_deleted_at IS NULL`).all()
       .forEach((r) => {
         parseJsonSafe(r.languages_json, []).forEach((l) => { if (l) languagesSet.add(l); });
         parseJsonSafe(r.presentation_topics_json, []).forEach((t) => { if (t) topicsSet.add(t); });
-        parseJsonSafe(r.expertise_areas_json, []).forEach((t) => { if (t) topicsSet.add(t); });
+        parseJsonSafe(r.expertise_areas_json, []).forEach((t) => { if (t) { topicsSet.add(t); expertiseSet.add(t); } });
+        parseJsonSafe(r.industries_json, []).forEach((i) => { if (i) industriesSet.add(i); });
+        parseJsonSafe(r.organizations_json, []).forEach((i) => { if (i) industriesSet.add(i); });
       });
 
     sendJson(res, 200, {
       speakers: rows.map((r) => formatSpeaker(r, db, { isAdmin: includeAll })),
+      pagination: paginate ? { page, limit, total, pages: Math.max(1, Math.ceil(total / limit)) } : { page: 1, limit: total || 1, total, pages: 1 },
       cities,
       states: ALL_INDIA_STATES_AND_UTS,
       languages: [...languagesSet].sort(),
       topics: [...topicsSet].sort((a, b) => a.localeCompare(b)),
+      expertise: [...expertiseSet].sort((a, b) => a.localeCompare(b)),
+      industries: [...industriesSet].sort((a, b) => a.localeCompare(b)),
     });
   });
 
@@ -421,9 +477,9 @@ export function registerSpeakerRoutes(router) {
     });
   });
 
-  // Controlled Speaker Update Requests (Speaker submits; Admin reviews & approves)
+  // Controlled Speaker Update Requests (Speaker submits; Admin/Sub-Admin reviews & approves)
   router.get('/api/speaker-update-requests', async (req, res) => {
-    requireRole(req, ROLES.SUPER_ADMIN);
+    requirePermission(req, 'speakers');
     const db = getDb();
     const rows = db.prepare(`
       SELECT r.id, r.speaker_id AS speakerId, r.payload_json AS payloadJson, r.status,
@@ -442,7 +498,7 @@ export function registerSpeakerRoutes(router) {
     const db = getDb();
     const speaker = db.prepare('SELECT id, profile_id FROM speakers WHERE id = ?').get(params.id);
     if (!speaker) throw new AppError(404, 'Speaker not found');
-    if (!hasRole(user, ROLES.SUPER_ADMIN) && speaker.profile_id !== user.id) {
+    if (!isAnyAdmin(user) && speaker.profile_id !== user.id) {
       throw new AppError(403, 'Not authorized to submit updates for this speaker');
     }
 
@@ -464,7 +520,7 @@ export function registerSpeakerRoutes(router) {
   });
 
   router.patch('/api/speaker-update-requests/:id', async (req, res, { params }) => {
-    const admin = requireRole(req, ROLES.SUPER_ADMIN);
+    const admin = requirePermission(req, 'speakers');
     const body = await readJsonBody(req);
     const decision = requireEnum(body.decision, ['APPROVED', 'REJECTED'], 'decision');
     const adminNote = optionalString(body.adminNote, 'adminNote', 500);
@@ -508,18 +564,28 @@ export function registerSpeakerRoutes(router) {
   router.get('/api/speakers/:idOrSlug', async (req, res, { params }) => {
     const db = getDb();
     const user = getAuthUser(req);
-    const isAdmin = hasRole(user, ROLES.SUPER_ADMIN);
+    const isAdmin = isAnyAdmin(user) && hasPermission(user, 'speakers');
     const row = db.prepare(`SELECT * FROM speakers WHERE (id = ? OR slug = ?) AND soft_deleted_at IS NULL`).get(params.idOrSlug, params.idOrSlug);
     if (!row) throw new AppError(404, 'Speaker not found');
     if (!isAdmin && (!row.is_public || row.speaker_status !== SPEAKER_STATUS.ACTIVE)) {
       throw new AppError(404, 'Speaker not found');
     }
-    sendJson(res, 200, { speaker: formatSpeaker(row, db, { includeDetails: true, isAdmin }) });
+    const speaker = formatSpeaker(row, db, { includeDetails: true, isAdmin });
+    if (isAdmin) {
+      const hasQ = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='quotation_requests'").get();
+      if (hasQ) {
+        speaker.associatedQuotationRequests = db.prepare(`
+          SELECT id, reference, customer_name AS customerName, event_name AS eventName, event_date AS eventDate, status, created_at AS createdAt
+          FROM quotation_requests WHERE speaker_id = ? ORDER BY created_at DESC LIMIT 20
+        `).all(row.id);
+      }
+    }
+    sendJson(res, 200, { speaker });
   });
 
-  // Admin: create speaker
+  // Admin/Sub-Admin: create speaker
   router.post('/api/speakers', async (req, res) => {
-    const admin = requireRole(req, ROLES.SUPER_ADMIN);
+    const admin = requirePermission(req, 'speakers');
     const body = await readJsonBody(req);
 
     const displayName = requireString(body.displayName || body.name, 'displayName', { min: 2, max: 140 });
@@ -561,10 +627,38 @@ export function registerSpeakerRoutes(router) {
       : typeof body.languages === 'string'
         ? body.languages.split(',').map((s) => s.trim()).filter(Boolean)
         : ['English'];
-    const topics = Array.isArray(body.presentationTopics) ? body.presentationTopics.filter(Boolean) : [];
-    const speakerStatus = body.speakerStatus ? requireEnum(body.speakerStatus, SPEAKER_STATUS, 'speakerStatus') : SPEAKER_STATUS.ACTIVE;
+    const topics = Array.isArray(body.presentationTopics)
+      ? body.presentationTopics.filter(Boolean)
+      : typeof body.presentationTopics === 'string'
+        ? body.presentationTopics.split('\n').map((s) => s.trim()).filter(Boolean)
+        : [];
+    const industries = Array.isArray(body.industries)
+      ? body.industries.filter(Boolean)
+      : typeof body.industries === 'string'
+        ? body.industries.split(',').map((s) => s.trim()).filter(Boolean)
+        : [];
+    const awards = Array.isArray(body.awards)
+      ? body.awards.filter(Boolean)
+      : typeof body.awards === 'string'
+        ? body.awards.split('\n').map((s) => s.trim()).filter(Boolean)
+        : [];
+    const preferredFormats = Array.isArray(body.preferredFormats)
+      ? body.preferredFormats.filter(Boolean)
+      : typeof body.preferredFormats === 'string'
+        ? body.preferredFormats.split(',').map((s) => s.trim()).filter(Boolean)
+        : [];
+    const eventModes = Array.isArray(body.eventModes)
+      ? body.eventModes.filter(Boolean)
+      : typeof body.eventModes === 'string'
+        ? body.eventModes.split(',').map((s) => s.trim()).filter(Boolean)
+        : ['offline', 'online'];
+    const availabilityLabel = optionalString(body.availabilityLabel, 'availabilityLabel', 80) || 'Available on Request';
+    const isFeatured = body.isFeatured ? 1 : 0;
+    const speakerStatus = body.speakerStatus
+      ? requireEnum(body.speakerStatus, ['DRAFT', 'PENDING_REVIEW', 'ACTIVE', 'UNPUBLISHED', 'ARCHIVED', 'SUSPENDED', 'REJECTED'], 'speakerStatus')
+      : SPEAKER_STATUS.DRAFT;
     const verificationStatus = body.verificationStatus ? requireEnum(body.verificationStatus, VERIFICATION_STATUS, 'verificationStatus') : VERIFICATION_STATUS.PENDING;
-    const isPublic = body.isPublic ? 1 : 0;
+    const isPublic = speakerStatus === 'ACTIVE' && body.isPublic ? 1 : 0;
 
     const id = uuid();
     const baseSlug = slugify(displayName) || `speaker-${id.slice(0, 6)}`;
@@ -578,16 +672,20 @@ export function registerSpeakerRoutes(router) {
         INSERT INTO speakers (
           id, slug, display_name, headline, short_bio, long_bio,
           categories_json, expertise_areas_json, languages_json,
+          industries_json, awards_json, preferred_formats_json, event_modes_json,
+          availability_label, is_featured,
           is_tedx_speaker, tedx_talks, years_of_experience, education, website_url,
           public_contact_email, admin_contact_email, admin_contact_phone, admin_pricing_notes,
           verification_status, verified_at, photo_url, video_url,
           presentation_topics_json, fee_range_min, fee_range_max, currency,
           city, state, country, travel_required, speaker_status, is_public,
           created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         id, slug, displayName, headline, shortBio, longBio,
         JSON.stringify(categories), JSON.stringify(expertiseAreas), JSON.stringify(languages),
+        JSON.stringify(industries), JSON.stringify(awards), JSON.stringify(preferredFormats), JSON.stringify(eventModes),
+        availabilityLabel, isFeatured,
         isTedxSpeaker, tedxTalks, yearsOfExperience, education, websiteUrl,
         publicContactEmail, adminContactEmail, adminContactPhone, adminPricingNotes,
         verificationStatus, verificationStatus === VERIFICATION_STATUS.VERIFIED ? now : null, photoUrl, videoUrl,
@@ -628,9 +726,9 @@ export function registerSpeakerRoutes(router) {
     sendJson(res, 201, { success: true, speaker: formatSpeaker(speaker, getDb(), { includeDetails: true, isAdmin: true }) });
   });
 
-  // Admin: update / verify / publish speaker
+  // Admin/Sub-Admin: update / verify / publish / unpublish / archive speaker
   router.patch('/api/speakers/:id', async (req, res, { params }) => {
-    const admin = requireRole(req, ROLES.SUPER_ADMIN);
+    const admin = requirePermission(req, 'speakers');
     const body = await readJsonBody(req);
     const db = getDb();
     const existing = db.prepare('SELECT * FROM speakers WHERE id = ? AND soft_deleted_at IS NULL').get(params.id);
@@ -694,7 +792,30 @@ export function registerSpeakerRoutes(router) {
       updates.presentation_topics_json = JSON.stringify(list);
     }
     if (body.isPublic !== undefined) updates.is_public = body.isPublic ? 1 : 0;
-    if (body.speakerStatus !== undefined) updates.speaker_status = requireEnum(body.speakerStatus, SPEAKER_STATUS, 'speakerStatus');
+    if (body.isFeatured !== undefined) updates.is_featured = body.isFeatured ? 1 : 0;
+    if (body.availabilityLabel !== undefined) updates.availability_label = optionalString(body.availabilityLabel, 'availabilityLabel', 80) || 'Available on Request';
+    if (body.industries !== undefined) {
+      const list = Array.isArray(body.industries) ? body.industries.filter(Boolean) : String(body.industries).split(',').map((s) => s.trim()).filter(Boolean);
+      updates.industries_json = JSON.stringify(list);
+    }
+    if (body.awards !== undefined) {
+      const list = Array.isArray(body.awards) ? body.awards.filter(Boolean) : String(body.awards).split('\n').map((s) => s.trim()).filter(Boolean);
+      updates.awards_json = JSON.stringify(list);
+    }
+    if (body.preferredFormats !== undefined) {
+      const list = Array.isArray(body.preferredFormats) ? body.preferredFormats.filter(Boolean) : String(body.preferredFormats).split(',').map((s) => s.trim()).filter(Boolean);
+      updates.preferred_formats_json = JSON.stringify(list);
+    }
+    if (body.eventModes !== undefined) {
+      const list = Array.isArray(body.eventModes) ? body.eventModes.filter(Boolean) : String(body.eventModes).split(',').map((s) => s.trim()).filter(Boolean);
+      updates.event_modes_json = JSON.stringify(list);
+    }
+    if (body.speakerStatus !== undefined) {
+      updates.speaker_status = requireEnum(body.speakerStatus, ['DRAFT', 'PENDING_REVIEW', 'ACTIVE', 'UNPUBLISHED', 'ARCHIVED', 'SUSPENDED', 'REJECTED'], 'speakerStatus');
+      if (['DRAFT', 'UNPUBLISHED', 'ARCHIVED', 'REJECTED', 'SUSPENDED'].includes(updates.speaker_status) && body.isPublic === undefined) {
+        updates.is_public = 0;
+      }
+    }
     if (body.verificationStatus !== undefined) {
       const vs = requireEnum(body.verificationStatus, VERIFICATION_STATUS, 'verificationStatus');
       updates.verification_status = vs;
@@ -748,9 +869,9 @@ export function registerSpeakerRoutes(router) {
     sendJson(res, 200, { success: true, speaker: formatSpeaker(updated, db, { includeDetails: true, isAdmin: true }) });
   });
 
-  // Admin: soft-delete speaker (preserves historical bookings & audit trail)
+  // Admin/Sub-Admin: soft-delete / archive speaker (preserves historical bookings & audit trail)
   router.delete('/api/speakers/:id', async (req, res, { params }) => {
-    const admin = requireRole(req, ROLES.SUPER_ADMIN);
+    const admin = requirePermission(req, 'speakers');
     const db = getDb();
     const existing = db.prepare('SELECT * FROM speakers WHERE id = ? AND soft_deleted_at IS NULL').get(params.id);
     if (!existing) throw new AppError(404, 'Speaker not found');

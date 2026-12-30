@@ -1,50 +1,70 @@
-# Speaker Booker (Node.js)
+# Speaker Booker — Speaker Discovery, Quotation & Booking Management Platform
 
-Curated speaker booking platform rewritten in **pure Node.js** (zero Next.js, zero React build step, zero external runtime dependencies).
+Pure zero-dependency **Node.js** platform (`node:http`, `node:sqlite`, `node:crypto`, `node:tls`, `node:test`) with optional **Supabase PostgreSQL** row-level replication and responsive SPA frontend preserving Speaker Booker's **Sunlit Lemon Light** & **Dark** themes.
 
-Built with Node's standard library (`node:http`, `node:sqlite`, `node:crypto`, `node:test`) and a responsive SPA frontend served directly from `public/`.
+## Core Business Workflow
 
-## Quick Start
+**Discover a Speaker → Request a Quotation → Receive Official Quotation PDF → Accept / Reject → Request Payment Instructions → Manual Payment Verification → Booking Confirmation → Refund Management**
 
-Requires **Node.js 22.5+** (verified on `v26.7.0`).
+- **Zero public speaker prices**: Speaker fees, hourly rates, commissions, negotiation notes, and private contacts are never exposed on public pages or public API responses.
+- **No AI features**: Clean, operational discovery, quotation, manual payment verification, and refund management.
+- **Manual payment verification**: Customers request payment instructions by email, coordinate via customer care, upload private proof attachments (magic-byte validated, never publicly served), and an authorized Admin manually verifies payment status before confirmation.
+- **Preserved financial records**: Original payment records are never deleted or overwritten when refunds are processed.
+
+## Role Hierarchy & Permissions
+
+| Role | Access |
+| --- | --- |
+| **Super Admin** | Full access to all 13 dashboard modules including **Sub-Admin Management** and **Settings**. Only Super Admin can create/edit sub-admins or modify permissions. |
+| **Sub-Admin (3 individual accounts)** | Individually authenticated accounts assigned granular permissions across 8 groups: `speakers`, `customers`, `quotations`, `bookings`, `payments`, `refunds`, `emails`, `reports`. Cannot self-promote, create Super Admin, or alter the primary Super Admin account. |
+| **Customer** | Browse speakers publicly, submit quotation requests, view/download/accept/reject quotations, request payment instructions, upload proofs, submit refund requests, track bookings & notifications. Strictly isolated to own records. |
+| **Speaker** | Manage own availability dates and respond to assigned invitations (optional). |
+
+### Default Local Setup Accounts (change passwords in production!)
+
+| Role | Email | Default Password (local seed / env) | Notes |
+| --- | --- | --- | --- |
+| Super Admin | `admin@speakerbooker.com` | `Admin@123` | Primary local seed Super Admin |
+| Sub-Admin #1 (Daughter) | `daughter@speakerbooker.com` | `SUB_ADMIN_DEFAULT_PASSWORD` (`SubAdmin@1234`) | Name & credentials editable via Super Admin → Sub-Admin Management |
+| Sub-Admin #2 (Rudraksh) | `rudraksh@speakerbooker.com` | `SUB_ADMIN_DEFAULT_PASSWORD` (`SubAdmin@1234`) | Configurable permissions via Super Admin |
+| Sub-Admin #3 (Dayanand) | `dayanand@speakerbooker.com` | `SUB_ADMIN_DEFAULT_PASSWORD` (`SubAdmin@1234`) | Configurable permissions via Super Admin |
+| Customer | `customer@techcorp.com` | `Customer@123` | Demo customer |
+| Speaker | `ananya@speakerbooker.com` | `Speaker@123` | Demo speaker |
+
+## Installation & Local Development
+
+Requires **Node.js 22.5+** (no `npm install` needed — zero external runtime dependencies).
 
 ```bash
-npm start
-# or watch mode during development:
-npm run dev
+cp .env.example .env   # optional for local SQLite + sandbox email logs
+npm start              # starts HTTP server on http://127.0.0.1:3000
+npm run dev            # watch mode
+npm test               # runs all API, security & E2E Tests A–E
 ```
 
-No `npm install`, no `.env`, and no external PostgreSQL/Redis server are required to run locally. On first startup, the server creates `./data/speaker-booker.db` (all 23 tables) and seeds sample speakers, categories, bookings, notifications, testimonials, and demo accounts automatically.
+## Database & Migrations
 
-Optional environment variables can be placed in `.env` (see `.env.example`):
-- `PORT` (defaults to `3000`, auto-increments if busy when `PORT` is unset)
-- `DB_PATH` (defaults to `./data/speaker-booker.db`)
-- `JWT_SECRET`
-- `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` (leave empty for local HMAC-verified sandbox mode)
+SQLite (`./data/speaker-booker.db`) initializes automatically on startup. For **Supabase PostgreSQL**, apply migrations in `supabase/migrations/` in numeric order:
 
-## Demo Accounts (Seeded)
+1. `001_initial_schema.sql` — core tables
+2. `002_security_hardening.sql` — security tables & RLS
+3. `003_encryption_and_speaker_features.sql` — AES-256-GCM encryption registry
+4. `004_durable_persistence_and_account_safety.sql` — durable `app_records` replication
+5. `005_quotation_manual_payment_subadmins.sql` — additive migration adding speaker fields, `SUB_ADMIN` constraint, permissions, quotation requests, quotations, items, history, payment instruction requests, verification history, private attachments, refund history, 17 email templates & persistent email logs
 
-| Role | Email | Password |
-| --- | --- | --- |
-| Super Admin | `admin@speakerbooker.com` | `Admin@123` |
-| Customer | `customer@techcorp.com` | `Customer@123` |
-| Speaker | `ananya@speakerbooker.com` | `Speaker@123` |
+## Environment Variables
 
-## Commands
+See `.env.example` for the complete list (`PORT`, `APP_URL`, `JWT_SECRET`, `DATA_ENCRYPTION_KEY`, `DATABASE_URL`, `SMTP_HOST`/`PORT`/`USER`/`PASS`/`FROM`, `SUB_ADMIN_DEFAULT_PASSWORD`). Never commit real secrets.
 
-- `npm start` — start the HTTP server
-- `npm run dev` — start with `node --watch`
-- `npm run seed` — run the idempotent database seed script
-- `npm test` — run automated API & end-to-end workflow tests (`node --test`)
+## Deployment (Vercel + Supabase)
 
-## Architecture
+1. Apply migrations `001`–`005` on your Supabase project.
+2. Configure environment variables in Vercel Project Settings (`DATABASE_URL`, `JWT_SECRET`, `DATA_ENCRYPTION_KEY`, `SMTP_*`, `APP_URL`, `ALLOWED_ORIGINS`).
+3. Deploy via `vercel --prod --yes`. `src/db/pg-sync.js` keeps serverless containers synchronized with Supabase PostgreSQL.
 
-- `src/server.js` — HTTP server, API dispatch, safe static asset serving, SPA fallback
-- `src/config.js` — `.env` loader & runtime config
-- `src/db/database.js` — `node:sqlite` connection, WAL mode, 23-table schema, transaction helper
-- `src/db/seed.js` — idempotent seed data (12 categories, 6 verified speakers, 4 workflow bookings)
-- `src/middleware/auth.js` — cookie / Bearer JWT auth & RBAC helpers
-- `src/utils/` — `scrypt` password hashing, HS256 JWT, Razorpay HMAC-SHA256 verification, workflow state machine, validators, router
-- `src/routes/` — `auth`, `speakers`, `availability`, `bookings`, `payments`, `webhooks`, `notifications`, `dashboard`, `support`, `admin`
-- `public/` — responsive SPA frontend (landing, speakers directory, speaker profile, 4-step booking wizard, auth, customer/speaker portal, printable invoice, Super Admin console)
-- `prisma/schema.prisma` — original PostgreSQL schema kept for reference only
+## Automated Tests
+
+Run `npm test` to execute:
+- `tests/api.test.js` — core API, RBAC & legacy booking tests
+- `tests/security.test.js` — 5-round security audit & regression suite
+- `tests/quotation-workflow.test.js` — complete **Tests A–E** (Speaker Discovery with zero public fees, Quotation lifecycle & PDF, Manual Payment coordination & private proof verification, Refund management preserving original payments, and Super Admin / 3 Sub-Admins / Customer permission matrix)

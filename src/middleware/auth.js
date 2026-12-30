@@ -4,6 +4,7 @@ import { verifyJwt } from '../utils/crypto.js';
 import { AppError, getClientIp, parseCookies } from '../utils/http.js';
 import { logSecurityEvent } from '../utils/security.js';
 import { decryptField } from '../utils/encryption.js';
+import { PERMISSION_DEFINITIONS } from '../utils/permissions.js';
 
 export const AUTH_COOKIE_NAME = 'sb_auth_token';
 
@@ -45,9 +46,21 @@ export function loadUserProfile(profileId) {
 
   const primaryRole = roles.includes('SUPER_ADMIN')
     ? 'SUPER_ADMIN'
-    : roles.includes('SPEAKER')
-      ? 'SPEAKER'
-      : roles[0] || 'CUSTOMER';
+    : roles.includes('SUB_ADMIN')
+      ? 'SUB_ADMIN'
+      : roles.includes('SPEAKER')
+        ? 'SPEAKER'
+        : roles[0] || 'CUSTOMER';
+
+  let permissions = [];
+  if (roles.includes('SUPER_ADMIN')) {
+    permissions = PERMISSION_DEFINITIONS.map((p) => p.key);
+  } else if (roles.includes('SUB_ADMIN')) {
+    const hasPermTbl = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='sub_admin_permissions'").get();
+    if (hasPermTbl) {
+      permissions = db.prepare('SELECT permission_key FROM sub_admin_permissions WHERE profile_id = ? AND granted = 1').all(profileId).map((r) => r.permission_key);
+    }
+  }
 
   return {
     id: profile.id,
@@ -70,6 +83,7 @@ export function loadUserProfile(profileId) {
     createdAt: profile.created_at,
     roles,
     role: primaryRole,
+    permissions,
     speaker: speaker
       ? {
           id: speaker.id,

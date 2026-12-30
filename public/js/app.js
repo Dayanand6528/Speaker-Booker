@@ -10,7 +10,9 @@ import { escapeHtml, formatTimeAgo, icons, openDrawer, openModal, roleLabel, sho
 import { renderHome } from './pages/home.js';
 import { renderSpeakers } from './pages/speakers.js';
 import { renderSpeakerDetail } from './pages/speaker-detail.js';
-import { renderBookingWizard } from './pages/booking-wizard.js';
+import { renderQuotationRequest } from './pages/quotation-request.js';
+import { renderQuotationView } from './pages/quotation-view.js';
+import { renderAbout, renderContact } from './pages/contact.js';
 import { renderLogin, renderRegister } from './pages/auth.js';
 import { renderMyBookings } from './pages/my-bookings.js';
 import { renderInvoice } from './pages/invoice.js';
@@ -134,7 +136,7 @@ async function openNotificationsModal() {
 
 // Left-hand side merged 3-line navigation drawer (houses navigation, search, shortlist, notifications & account controls — theme toggle lives in dashboards)
 function openLeftNav() {
-  const isAdmin = Boolean(currentUser && currentUser.roles.includes('SUPER_ADMIN'));
+  const isAdmin = Boolean(currentUser && (currentUser.roles.includes('SUPER_ADMIN') || currentUser.roles.includes('SUB_ADMIN')));
   const path = window.location.pathname;
   const userInitials = currentUser
     ? currentUser.fullName.split(' ').map((w) => w[0]).slice(0, 2).join('').toUpperCase()
@@ -150,8 +152,10 @@ function openLeftNav() {
         <div class="left-nav-section">
           <div class="left-nav-heading">Explore</div>
           <a href="/" class="left-nav-link ${path === '/' ? 'active' : ''}" data-lnav data-link><span>Home</span></a>
-          <a href="/speakers" class="left-nav-link ${path.startsWith('/speakers') ? 'active' : ''}" data-lnav data-link><span>Verified Speakers</span></a>
-          <a href="/request" class="left-nav-link ${path.startsWith('/request') ? 'active' : ''}" data-lnav data-link><span>Request Booking</span></a>
+          <a href="/speakers" class="left-nav-link ${path.startsWith('/speakers') ? 'active' : ''}" data-lnav data-link><span>Speaker Directory</span></a>
+          <a href="/request" class="left-nav-link ${path.startsWith('/request') ? 'active' : ''}" data-lnav data-link><span>Request a Quotation</span></a>
+          <a href="/about" class="left-nav-link ${path === '/about' ? 'active' : ''}" data-lnav data-link><span>About Us</span></a>
+          <a href="/contact" class="left-nav-link ${path === '/contact' ? 'active' : ''}" data-lnav data-link><span>Contact &amp; Support</span></a>
           <button type="button" class="left-nav-link" id="lnav-shortlist"><span>Saved Shortlist</span><span class="badge badge-neutral" id="lnav-shortlist-count">${store.getShortlist().length}</span></button>
         </div>
 
@@ -275,7 +279,7 @@ function renderHeaderAuth() {
   }
 
   const unread = currentUser.unreadNotifications || 0;
-  const isAdmin = currentUser.roles.includes('SUPER_ADMIN');
+  const isAdmin = currentUser.roles.includes('SUPER_ADMIN') || currentUser.roles.includes('SUB_ADMIN');
   const firstName = currentUser.fullName.split(' ')[0];
 
   authControlsEl.innerHTML = `
@@ -361,7 +365,10 @@ const routes = [
   { pattern: /^\/$/, handler: renderHome },
   { pattern: /^\/speakers$/, handler: renderSpeakers },
   { pattern: /^\/speakers\/([^/]+)$/, keys: ['id'], handler: renderSpeakerDetail },
-  { pattern: /^\/request(\/booking)?$/, handler: renderBookingWizard },
+  { pattern: /^\/request(\/booking)?$/, handler: renderQuotationRequest },
+  { pattern: /^\/quotations\/([^/]+)$/, keys: ['id'], handler: renderQuotationView },
+  { pattern: /^\/about$/, handler: renderAbout },
+  { pattern: /^\/contact$/, handler: renderContact },
   { pattern: /^\/auth\/login$/, handler: renderLogin },
   { pattern: /^\/auth\/register$/, handler: renderRegister },
   { pattern: /^\/my-bookings$/, handler: renderMyBookings },

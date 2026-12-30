@@ -3,7 +3,6 @@ import { store } from '../store.js';
 import {
   categoryLabel,
   escapeHtml,
-  formatCurrency,
   formatDate,
   icons,
   showToast,
@@ -19,7 +18,7 @@ export async function renderSpeakerDetail(container, { params }) {
   const saved = store.isSaved(s.id);
   const compared = store.isCompared(s.id);
 
-  // Build map of open availability windows by date
+  // Build map of open availability windows (strictly maintained by Admin/Speaker)
   const slotsByDate = {};
   (s.availability || []).forEach((slot) => {
     if (!slotsByDate[slot.date]) slotsByDate[slot.date] = [];
@@ -35,7 +34,7 @@ export async function renderSpeakerDetail(container, { params }) {
   container.innerHTML = `
     <div class="container reveal">
       <div class="flex-between mb-2">
-        <a href="/speakers" class="btn btn-ghost btn-sm" data-link>← Back to speakers</a>
+        <a href="/speakers" class="btn btn-ghost btn-sm" data-link>← Back to Directory</a>
         <div class="flex-gap">
           <button type="button" class="btn btn-secondary btn-sm" id="sd-save">${icons.bookmark(saved)} ${saved ? 'Saved' : 'Save to Shortlist'}</button>
           <button type="button" class="btn btn-secondary btn-sm" id="sd-compare">${icons.scale} ${compared ? '✓ Compared' : '+ Compare'}</button>
@@ -45,22 +44,22 @@ export async function renderSpeakerDetail(container, { params }) {
       <div class="detail-hero" style="background:${grad}">
         ${speakerAvatarHtml(s, 'speaker-avatar-lg')}
         <div style="flex:1;min-width:240px">
-          <div class="flex-gap mb-1">
-            ${s.verified ? `<span class="badge badge-light">${icons.check} Verified Expert</span>` : ''}
+          <div class="flex-gap mb-1" style="flex-wrap:wrap">
+            ${s.verified ? `<span class="badge badge-light">${icons.check} Verified Speaker</span>` : ''}
             <span class="badge badge-light">${escapeHtml([s.city, s.state, 'India'].filter(Boolean).join(', '))}</span>
-            ${s.ratingCount ? `<span class="badge badge-light">★ ${Number(s.ratingAverage).toFixed(2)} (${s.ratingCount})</span>` : ''}
+            <span class="badge badge-light">${escapeHtml(s.availabilityLabel || 'Available on Request')}</span>
           </div>
           <h1>${escapeHtml(s.name)}</h1>
           <p>${escapeHtml(s.headline)}</p>
-          <div class="flex-gap" style="flex-wrap:wrap">
-            <strong style="font-size:1.12rem">${escapeHtml(s.feeRange)}</strong>
-            ${s.hourlyRate ? `<span class="badge badge-light">${formatCurrency(s.hourlyRate, s.currency)} / hr</span>` : ''}
-            <span style="opacity:.85;font-size:0.85rem">• ${s.bookingCount} confirmed engagements</span>
+          <div class="flex-gap" style="flex-wrap:wrap;font-size:0.88rem;opacity:0.92">
+            <span>${s.yearsOfExperience || 10}+ years experience</span>
+            <span>• ${escapeHtml((s.languages || []).join(', ') || 'English')}</span>
+            <span>• ${escapeHtml((s.eventModes || ['offline', 'online']).map((m) => m[0].toUpperCase() + m.slice(1)).join(' / '))}</span>
           </div>
         </div>
         <div>
           <a href="/request?speaker=${encodeURIComponent(s.slug || s.id)}${selectedDate ? `&date=${encodeURIComponent(selectedDate)}` : ''}" id="sd-hero-req" class="btn btn-lg" style="background:#fff;color:#18181b" data-link>
-            Request This Speaker
+            Request a Quotation
           </a>
         </div>
       </div>
@@ -68,103 +67,108 @@ export async function renderSpeakerDetail(container, { params }) {
       <div class="split-layout-wide">
         <div style="display:flex;flex-direction:column;gap:1.25rem">
           <div class="card">
-            <h3 style="margin:0 0 0.65rem">Biography</h3>
+            <h3 style="margin:0 0 0.65rem">Biography &amp; Introduction</h3>
             <p class="text-muted" style="margin:0;white-space:pre-line">${escapeHtml(s.longBio || s.shortBio)}</p>
             <div class="chip-row mt-2">
               ${(s.categories || []).map((c) => `<span class="badge badge-accent">${escapeHtml(categoryLabel(c))}</span>`).join('')}
             </div>
           </div>
 
+          ${s.education ? `
           <div class="card">
-            <h3 style="margin:0 0 0.75rem">Signature Keynote Topics</h3>
+            <h3 style="margin:0 0 0.5rem">Education &amp; Qualifications</h3>
+            <p class="text-muted" style="margin:0">${escapeHtml(s.education)}</p>
+          </div>` : ''}
+
+          <div class="card">
+            <h3 style="margin:0 0 0.75rem">Speaking Topics</h3>
             <div style="display:flex;flex-direction:column;gap:0.55rem">
               ${(s.presentationTopics || []).length
                 ? s.presentationTopics.map((t, i) => `<div style="padding:0.75rem 0.95rem;border-radius:var(--radius-sm);background:var(--bg-subtle);font-weight:500"><span class="text-subtle" style="margin-right:0.5rem">0${i + 1}</span>${escapeHtml(t)}</div>`).join('')
-                : '<p class="text-subtle text-sm" style="margin:0">Custom keynote topics prepared per event brief.</p>'}
+                : '<p class="text-subtle text-sm" style="margin:0">Custom session topics prepared per event brief.</p>'}
             </div>
           </div>
 
-          ${
-            (s.expertiseDetails || []).length
-              ? `
+          ${(s.expertiseDetails || []).length ? `
           <div class="card">
-            <h3 style="margin:0 0 0.75rem">Deep Expertise</h3>
+            <h3 style="margin:0 0 0.75rem">Areas of Expertise</h3>
             <div style="display:flex;flex-direction:column;gap:0.85rem">
-              ${s.expertiseDetails
-                .map((e) => {
-                  const pct = Math.min(100, Math.round(((e.yearsOfExperience || 6) / 16) * 100));
-                  return `
-                <div>
-                  <div class="flex-between text-sm">
-                    <strong>${escapeHtml(e.topic)}</strong>
-                    <span class="text-subtle">${e.yearsOfExperience || '—'} yrs • ${escapeHtml(e.proficiency)}</span>
-                  </div>
-                  <div class="match-bar"><div class="match-bar-fill" style="width:${pct}%"></div></div>
-                </div>
-              `;
-                })
-                .join('')}
+              ${s.expertiseDetails.map((e) => {
+                const pct = Math.min(100, Math.round(((e.yearsOfExperience || 6) / 16) * 100));
+                return `
+                  <div>
+                    <div class="flex-between text-sm">
+                      <strong>${escapeHtml(e.topic)}</strong>
+                      <span class="text-subtle">${e.yearsOfExperience || '—'} yrs • ${escapeHtml(e.proficiency)}</span>
+                    </div>
+                    <div class="match-bar"><div class="match-bar-fill" style="width:${pct}%"></div></div>
+                  </div>`;
+              }).join('')}
             </div>
-          </div>
-          `
-              : ''
-          }
+          </div>` : ''}
 
-          ${
-            (s.achievements || []).length
-              ? `
+          ${(s.achievements || []).length || (s.awards || []).length ? `
           <div class="card">
-            <h3 style="margin:0 0 0.75rem">Verified Achievements</h3>
+            <h3 style="margin:0 0 0.75rem">Achievements &amp; Recognitions</h3>
             <div style="display:flex;flex-direction:column;gap:0.75rem">
-              ${s.achievements
-                .map(
-                  (a) => `
+              ${(s.achievements || []).map((a) => `
                 <div class="flex-between" style="padding-bottom:0.65rem;border-bottom:1px solid var(--border)">
                   <div>
                     <strong>${escapeHtml(a.title)}</strong>
                     <div class="text-subtle text-sm">${escapeHtml(a.issuer || '')} ${a.date ? `• ${escapeHtml(formatDate(a.date))}` : ''}</div>
                   </div>
                   ${a.isVerified ? `<span class="badge badge-success">Verified</span>` : ''}
-                </div>
-              `
-                )
-                .join('')}
+                </div>`).join('')}
+              ${(s.awards || []).map((aw) => `<div style="padding:0.4rem 0;border-bottom:1px solid var(--border)"><strong>${escapeHtml(aw)}</strong></div>`).join('')}
             </div>
-          </div>
-          `
-              : ''
-          }
+          </div>` : ''}
 
-          ${
-            (s.testimonials || []).length
-              ? `
+          ${(s.previousEngagements || []).length || (s.organizations || []).length || (s.industries || []).length ? `
           <div class="card">
-            <h3 style="margin:0 0 0.75rem">Organizer Testimonials</h3>
+            <h3 style="margin:0 0 0.75rem">Experience, Previous Events &amp; Industries Served</h3>
+            ${(s.industries || []).length ? `<div class="mb-2"><div class="text-subtle text-sm mb-1"><strong>Industries</strong></div><div class="chip-row">${s.industries.map((x) => `<span class="tag">${escapeHtml(x)}</span>`).join('')}</div></div>` : ''}
+            ${(s.organizations || []).length ? `<div class="mb-2"><div class="text-subtle text-sm mb-1"><strong>Organizations</strong></div><div class="chip-row">${s.organizations.map((x) => `<span class="tag">${escapeHtml(x)}</span>`).join('')}</div></div>` : ''}
+            ${(s.previousEngagements || []).length ? `<div><div class="text-subtle text-sm mb-1"><strong>Previous Events</strong></div><ul style="margin:0;padding-left:1.2rem">${s.previousEngagements.map((x) => `<li class="text-sm text-muted">${escapeHtml(typeof x === 'string' ? x : x.title || x.event || '')}</li>`).join('')}</ul></div>` : ''}
+          </div>` : ''}
+
+          ${(s.media || []).length ? `
+          <div class="card">
+            <h3 style="margin:0 0 0.75rem">Public Media &amp; Recordings</h3>
+            <div style="display:flex;flex-direction:column;gap:0.55rem">
+              ${s.media.map((m) => `
+                <a href="${escapeHtml(m.url)}" target="_blank" rel="noopener noreferrer" class="flex-between" style="padding:0.7rem 0.9rem;border-radius:var(--radius-sm);background:var(--bg-subtle);border:1px solid var(--border)">
+                  <span><strong>${escapeHtml(m.title || m.kind)}</strong> <span class="text-subtle text-sm">(${escapeHtml(m.kind)})</span></span>
+                  <span class="btn-link text-sm">Open ↗</span>
+                </a>
+              `).join('')}
+            </div>
+          </div>` : ''}
+
+          ${(s.testimonials || []).length ? `
+          <div class="card">
+            <h3 style="margin:0 0 0.75rem">Client Feedback</h3>
             <div style="display:flex;flex-direction:column;gap:0.9rem">
-              ${s.testimonials
-                .map(
-                  (t) => `
+              ${s.testimonials.map((t) => `
                 <div style="padding:0.9rem;border-radius:var(--radius-sm);background:var(--bg-subtle)">
                   <div style="color:var(--accent);font-size:0.86rem">${'★'.repeat(t.rating)}</div>
                   <p class="text-sm" style="margin:0.35rem 0">"${escapeHtml(t.body)}"</p>
                   <div class="text-subtle" style="font-size:0.78rem"><strong>${escapeHtml(t.customerName)}</strong>${t.customerRole ? ` — ${escapeHtml(t.customerRole)}` : ''}</div>
-                </div>
-              `
-                )
-                .join('')}
+                </div>`).join('')}
             </div>
+          </div>` : ''}
+
+          <div class="card" style="text-align:center;background:var(--accent-soft);border-color:color-mix(in srgb,var(--accent) 28%,transparent)">
+            <h3 style="margin:0 0 0.35rem">Interested in inviting ${escapeHtml(s.name)}?</h3>
+            <p class="text-sm text-muted" style="margin:0 0 1rem">Commercial fees are shared privately inside your official quotation after admin review.</p>
+            <a href="/request?speaker=${encodeURIComponent(s.slug || s.id)}" class="btn btn-primary btn-lg" data-link>Request a Quotation</a>
           </div>
-          `
-              : ''
-          }
         </div>
 
         <aside style="display:flex;flex-direction:column;gap:1.25rem">
-          <!-- Interactive Monthly Availability Calendar -->
           <div class="card">
             <div class="flex-between mb-1">
-              <strong style="font-size:0.9rem">Availability Calendar</strong>
-              <span class="badge badge-neutral" style="font-size:0.68rem">Live</span>
+              <strong style="font-size:0.9rem">Availability Indicator</strong>
+              <span class="badge badge-info" style="font-size:0.7rem">${escapeHtml(s.availabilityLabel || 'On Request')}</span>
             </div>
             <div class="calendar-header">
               <button type="button" class="icon-btn" style="width:32px;height:32px" id="cal-prev" aria-label="Previous month">‹</button>
@@ -175,51 +179,14 @@ export async function renderSpeakerDetail(container, { params }) {
             <div id="cal-selected-info" class="mt-2"></div>
           </div>
 
-          <!-- Interactive Fee Breakdown Estimator -->
           <div class="card">
-            <h3 style="margin:0 0 0.65rem">Fee &amp; Payment Details</h3>
-            ${
-              s.hourlyRate || s.publicPaymentDetails
-                ? `<div class="alert alert-info text-sm mb-2" style="margin-top:0">
-                    ${s.hourlyRate ? `<div><strong>Charge Per Hour:</strong> ${formatCurrency(s.hourlyRate, s.currency)} / hr</div>` : ''}
-                    ${s.publicPaymentDetails ? `<div style="margin-top:0.25rem;white-space:pre-line">${escapeHtml(s.publicPaymentDetails)}</div>` : ''}
-                  </div>`
-                : ''
-            }
-            <div class="field">
-              <label for="est-format">Session Format</label>
-              <select id="est-format" class="select">
-                <option value="keynote">Keynote (60 min)</option>
-                <option value="fireside_chat">Fireside Chat (45 min)</option>
-                <option value="workshop">Half-Day Workshop (180 min)</option>
-              </select>
-            </div>
-            <label class="checkbox-line mb-2">
-              <input type="checkbox" id="est-travel" checked />
-              <span>Include outstation travel & stay allowance (~₹25,000)</span>
-            </label>
-            <div style="background:var(--bg-subtle);border-radius:var(--radius-sm);padding:0.85rem;font-size:0.86rem">
-              <div class="flex-between mb-1"><span class="text-muted">Estimated Fee</span><strong id="est-base">—</strong></div>
-              <div class="flex-between mb-1"><span class="text-muted">Travel Estimate</span><strong id="est-travel-cost">—</strong></div>
-              <div class="flex-between mb-1"><span class="text-muted">GST (18%)</span><strong id="est-gst">—</strong></div>
-              <div class="flex-between" style="padding-top:0.5rem;border-top:1px solid var(--border);font-size:1rem">
-                <strong>Est. Total</strong>
-                <strong id="est-total" style="color:var(--accent)">—</strong>
-              </div>
-            </div>
-            <p class="text-subtle" style="font-size:0.75rem;margin:0.65rem 0 0">Indicative estimate only. Final quote is confirmed by Admin after availability check.</p>
-          </div>
-
-          <div class="card">
+            <h3 style="margin:0 0 0.65rem">Profile Summary</h3>
             <div class="kv-grid">
-              <div class="kv-item">
-                <span>Languages</span>
-                <strong>${escapeHtml((s.languages || []).join(', ') || 'English')}</strong>
-              </div>
-              <div class="kv-item">
-                <span>Travel</span>
-                <strong>${s.travelRequired ? 'Available across India' : 'City-based (India)'}</strong>
-              </div>
+              <div class="kv-item"><span>Languages</span><strong>${escapeHtml((s.languages || []).join(', ') || 'English')}</strong></div>
+              <div class="kv-item"><span>Event Formats</span><strong>${escapeHtml((s.preferredFormats || ['Keynote', 'Workshop', 'Fireside']).join(', '))}</strong></div>
+              <div class="kv-item"><span>Delivery Mode</span><strong>${escapeHtml((s.eventModes || ['offline', 'online']).map((m) => m[0].toUpperCase() + m.slice(1)).join(' / '))}</strong></div>
+              <div class="kv-item"><span>Travel</span><strong>${s.travelRequired ? 'Available across India' : 'City-based (India)'}</strong></div>
+              <div class="kv-item"><span>Quotation</span><strong>Prepared privately by Admin</strong></div>
             </div>
           </div>
         </aside>
@@ -227,7 +194,6 @@ export async function renderSpeakerDetail(container, { params }) {
     </div>
   `;
 
-  // Save / Compare buttons
   document.getElementById('sd-save').addEventListener('click', (e) => {
     const nowSaved = store.toggleShortlist(s.id);
     e.currentTarget.innerHTML = `${icons.bookmark(nowSaved)} ${nowSaved ? 'Saved' : 'Save to Shortlist'}`;
@@ -243,7 +209,6 @@ export async function renderSpeakerDetail(container, { params }) {
     e.currentTarget.innerHTML = `${icons.scale} ${res.added ? '✓ Compared' : '+ Compare'}`;
   });
 
-  // Calendar rendering
   const calTitleEl = document.getElementById('cal-title');
   const calGridEl = document.getElementById('cal-grid');
   const calInfoEl = document.getElementById('cal-selected-info');
@@ -266,10 +231,9 @@ export async function renderSpeakerDetail(container, { params }) {
       const hasAvailable = daySlots.some((sl) => (sl.status || 'AVAILABLE') === 'AVAILABLE');
       const statusCls = open ? (hasAvailable ? 'available' : 'tentative') : '';
       const sel = iso === selectedDate;
-      const titleText = open ? (hasAvailable ? 'Available' : 'Tentative — check with Admin') : '';
       cells.push(
         open
-          ? `<button type="button" class="cal-day ${statusCls} ${sel ? 'selected' : ''}" data-cal-date="${iso}" title="${titleText}">${day}</button>`
+          ? `<button type="button" class="cal-day ${statusCls} ${sel ? 'selected' : ''}" data-cal-date="${iso}">${day}</button>`
           : `<div class="cal-day">${day}</div>`
       );
     }
@@ -283,37 +247,15 @@ export async function renderSpeakerDetail(container, { params }) {
       });
     });
 
-    const legendHtml = `
-      <div class="cal-legend">
-        <span class="cal-legend-item"><span class="cal-legend-dot" style="background:var(--success)"></span>Available</span>
-        <span class="cal-legend-item"><span class="cal-legend-dot" style="background:var(--warning)"></span>Tentative</span>
-      </div>
-    `;
-
     const slots = selectedDate ? slotsByDate[selectedDate] || [] : [];
-    if (selectedDate && slots.length) {
-      calInfoEl.innerHTML = `
-        ${legendHtml}
-        <div style="padding:0.85rem;border-radius:var(--radius-sm);background:var(--bg-subtle);margin-top:0.65rem">
+    calInfoEl.innerHTML = selectedDate && slots.length
+      ? `
+        <div style="padding:0.85rem;border-radius:var(--radius-sm);background:var(--bg-subtle);margin-top:0.5rem">
           <div class="text-sm mb-1"><strong>${escapeHtml(formatDate(selectedDate))}</strong></div>
-          ${slots
-            .map(
-              (sl) => `
-            <div class="flex-between text-sm" style="padding:0.25rem 0">
-              <span class="text-muted">${escapeHtml(sl.startTime)}–${escapeHtml(sl.endTime)} (${escapeHtml(sl.timezone)})</span>
-              <span class="badge ${(sl.status || 'AVAILABLE') === 'TENTATIVE' ? 'badge-warning' : 'badge-success'}">${escapeHtml(sl.status || 'AVAILABLE')}</span>
-            </div>`
-            )
-            .join('')}
-          <div class="text-subtle" style="font-size:0.72rem;margin:0.35rem 0 0">Published by speaker. Final booking is verified and confirmed by Admin.</div>
-          <a href="/request?speaker=${encodeURIComponent(s.slug || s.id)}&date=${encodeURIComponent(selectedDate)}" class="btn btn-primary btn-sm mt-1" style="width:100%" data-link>
-            Request This Date →
-          </a>
-        </div>
-      `;
-    } else {
-      calInfoEl.innerHTML = `${legendHtml}<p class="text-subtle text-sm" style="margin:0.6rem 0 0">Green/amber dates are shared by the speaker. Select one or <a href="/request?speaker=${encodeURIComponent(s.slug || s.id)}" class="btn-link" data-link>request a custom date</a>.</p>`;
-    }
+          ${slots.map((sl) => `<div class="flex-between text-sm" style="padding:0.2rem 0"><span class="text-muted">${escapeHtml(sl.startTime)}–${escapeHtml(sl.endTime)}</span><span class="badge ${(sl.status || 'AVAILABLE') === 'TENTATIVE' ? 'badge-warning' : 'badge-success'}">${escapeHtml(sl.status || 'AVAILABLE')}</span></div>`).join('')}
+          <a href="/request?speaker=${encodeURIComponent(s.slug || s.id)}&date=${encodeURIComponent(selectedDate)}" class="btn btn-primary btn-sm mt-1" style="width:100%" data-link>Request Quotation for This Date</a>
+        </div>`
+      : `<p class="text-subtle text-sm" style="margin:0.6rem 0 0">Dates highlighted are indicative. Submit a quotation request and our team will confirm real availability.</p>`;
   };
 
   document.getElementById('cal-prev').addEventListener('click', () => {
@@ -327,23 +269,4 @@ export async function renderSpeakerDetail(container, { params }) {
     renderCalendar();
   });
   renderCalendar();
-
-  // Fee Estimator
-  const formatSel = document.getElementById('est-format');
-  const travelChk = document.getElementById('est-travel');
-  const baseFee = Number(s.feeRangeMin || 150000);
-  const MULT = { keynote: 1, fireside_chat: 0.85, workshop: 1.25 };
-
-  const updateEstimate = () => {
-    const fee = Math.round(baseFee * (MULT[formatSel.value] || 1));
-    const travel = travelChk.checked ? 25000 : 0;
-    const gst = Math.round((fee + travel) * 0.18);
-    document.getElementById('est-base').textContent = formatCurrency(fee, s.currency);
-    document.getElementById('est-travel-cost').textContent = formatCurrency(travel, s.currency);
-    document.getElementById('est-gst').textContent = formatCurrency(gst, s.currency);
-    document.getElementById('est-total').textContent = formatCurrency(fee + travel + gst, s.currency);
-  };
-  formatSel.addEventListener('change', updateEstimate);
-  travelChk.addEventListener('change', updateEstimate);
-  updateEstimate();
 }
