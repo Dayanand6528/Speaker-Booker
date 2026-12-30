@@ -193,6 +193,8 @@ function findConfirmedConflict(db, speakerId, eventDate, excludeBookingId) {
   `).get(speakerId, eventDate, excludeBookingId);
 }
 
+const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+
 export function registerBookingRoutes(router) {
   // Authenticated users only: customers submit requests — they can NEVER self-allocate, reserve, or confirm a speaker.
   router.post('/api/bookings', async (req, res) => {
@@ -415,8 +417,8 @@ export function registerBookingRoutes(router) {
       ['PAYMENT_VERIFIED', 'BOOKING_CONFIRMED', 'BOOKING_COMPLETED'].includes(row.status) ||
       pr?.status === 'CAPTURED';
     const deductionPercent = isPaid && grossAmount > 0 ? 10 : 0;
-    const cancellationFee = isPaid && grossAmount > 0 ? Math.round(grossAmount * 0.10) : 0;
-    const refundableAmount = isPaid && grossAmount > 0 ? Math.max(0, grossAmount - cancellationFee) : 0;
+    const cancellationFee = isPaid && grossAmount > 0 ? round2(grossAmount * 0.10) : 0;
+    const refundableAmount = isPaid && grossAmount > 0 ? Math.max(0, round2(grossAmount - cancellationFee)) : 0;
     const now = nowIso();
     const refundId = uuid();
 
@@ -602,7 +604,7 @@ export function registerBookingRoutes(router) {
     const body = await readJsonBody(req);
     const speakerId = requireString(body.speakerId, 'speakerId');
     const agreedAmount = requirePositiveNumber(body.agreedAmount, 'agreedAmount');
-    const taxAmount = optionalPositiveNumber(body.taxAmount, 'taxAmount') ?? Math.round(agreedAmount * 0.18);
+    const taxAmount = optionalPositiveNumber(body.taxAmount, 'taxAmount') ?? round2(agreedAmount * 0.18);
     const discountAmount = optionalPositiveNumber(body.discountAmount, 'discountAmount') ?? 0;
     if (discountAmount > agreedAmount + taxAmount) {
       throw new AppError(400, 'Discount cannot exceed agreed fee plus tax');
@@ -611,7 +613,7 @@ export function registerBookingRoutes(router) {
     const note = optionalString(body.note, 'note', 1000);
     const overrideConflict = Boolean(body.overrideConflict);
     const overrideReason = optionalString(body.overrideReason, 'overrideReason', 500);
-    const finalAmount = Math.max(0, agreedAmount + taxAmount - discountAmount);
+    const finalAmount = Math.max(0, round2(agreedAmount + taxAmount - discountAmount));
 
     const db = getDb();
     const row = db.prepare('SELECT * FROM booking_requests WHERE id = ?').get(params.id);

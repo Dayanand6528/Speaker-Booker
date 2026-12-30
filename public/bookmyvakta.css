@@ -1,0 +1,1160 @@
+@font-face {
+  font-family: 'Caslon VX';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('/fonts/caslon-vx.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Hanken VX';
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('/fonts/hanken-vx.woff2') format('woff2');
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   BookMyVakta Editorial Design System (90% faithful to reference index)
+   ═══════════════════════════════════════════════════════════════════════ */
+:root,
+[data-theme="light"],
+[data-theme="dark"] {
+  --navy: #0e1628;
+  --navy2: #1d2a45;
+  --gold: #c8ad7f;
+  --gold-hi: #d8c199;
+  --ivory: #f7f5f0;
+  --stone: #e6e1d7;
+  --ink: #26282c;
+  --mute: #67625a;
+  --line: #d8d2c6;
+  --red: #96303a;
+  --hh: 78px;
+  --serif: 'Caslon VX', 'Libre Caslon Text', Georgia, serif;
+  --sans: 'Hanken VX', system-ui, -apple-system, 'Segoe UI', sans-serif;
+
+  /* Map existing app variables seamlessly to BookMyVakta palette */
+  --bg: var(--ivory);
+  --bg-elevated: #ffffff;
+  --bg-subtle: #efeae0;
+  --bg-surface-strong: var(--stone);
+  --text: var(--ink);
+  --text-muted: #4b4741;
+  --text-subtle: var(--mute);
+  --border: var(--line);
+  --border-strong: #bdb6a8;
+  --accent: var(--navy);
+  --accent-hover: var(--navy2);
+  --accent-soft: #ebe5d8;
+  --accent-ink: #ffffff;
+  --btn-primary-bg: var(--navy);
+  --btn-primary-ink: #ffffff;
+  --btn-primary-shadow: rgba(14, 22, 40, 0.18);
+  --brand-mark-bg: var(--navy);
+  --brand-mark-ink: var(--gold);
+  --success: #2c6545;
+  --success-soft: #dfe9dd;
+  --info: #1d2a45;
+  --info-soft: #e6eaf2;
+  --warning: #7a5a16;
+  --warning-soft: #f1e5c8;
+  --danger: #96303a;
+  --danger-soft: #f6e4e6;
+  --purple: #3b465d;
+  --purple-soft: #e8ebf1;
+  --radius: 16px;
+  --radius-sm: 10px;
+  --radius-full: 999px;
+  --font: var(--sans);
+  --font-display: var(--serif);
+  --shadow-sm: 0 1px 0 var(--line);
+  --shadow-md: 0 12px 32px rgba(14, 22, 40, 0.08);
+  --shadow-lg: 0 24px 60px rgba(14, 22, 40, 0.22);
+  --scrollbar-track: #ece7dc;
+  --scrollbar-thumb-from: #0e1628;
+  --scrollbar-thumb-to: #1d2a45;
+  --scrollbar-thumb-hover-from: #c8ad7f;
+  --scrollbar-thumb-hover-to: #b59257;
+  --scrollbar-thumb-active: #0e1628;
+  --scrollbar-thumb-border: #ece7dc;
+  --scrollbar-color-thumb: #1d2a45;
+  color-scheme: light;
+}
+
+body {
+  font: 400 17px/1.62 var(--sans);
+  color: var(--ink);
+  background: var(--ivory);
+  overflow-x: clip;
+}
+.app-main {
+  flex: 1 0 auto;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+body.is-home .app-main {
+  margin-top: 0;
+}
+body:not(.is-home) .app-main {
+  padding-top: 2rem;
+  padding-bottom: 4rem;
+}
+.container {
+  width: min(1320px, 100% - 80px);
+  max-width: 1320px;
+  margin-inline: auto;
+  padding-inline: 0;
+}
+@media (max-width: 820px) {
+  .container { width: calc(100% - 36px); }
+}
+
+/* Personalized rounded BookMyVakta buttons */
+.btn,
+.bmv-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  min-height: 48px;
+  padding: 11px 26px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  font-family: var(--sans);
+  font-weight: 500;
+  font-size: 15.5px;
+  line-height: 1.2;
+  text-decoration: none;
+  box-shadow: none;
+  transform: none;
+  transition: background .2s ease, color .2s ease, border-color .2s ease, transform .18s ease;
+  cursor: pointer;
+}
+.btn-sm { min-height: 38px; padding: 7px 16px; font-size: 14.5px; }
+.btn-lg { min-height: 52px; padding: 13px 32px; font-size: 16px; }
+.btn-primary, .bmv-btn.navy { background: var(--navy); color: #fff; border-color: var(--navy); }
+.btn-primary:hover, .bmv-btn.navy:hover { background: var(--navy2); border-color: var(--navy2); }
+.bmv-btn.gold { background: var(--gold); color: var(--navy); border-color: var(--gold); font-weight: 600; }
+.bmv-btn.gold:hover { background: var(--gold-hi); border-color: var(--gold-hi); }
+.btn-secondary, .bmv-btn.line { border-color: var(--navy); color: var(--navy); background: transparent; }
+.btn-secondary:hover, .bmv-btn.line:hover { background: var(--navy); color: #fff; }
+.bmv-btn.glass { border-color: rgba(255, 255, 255, 0.65); color: #fff; background: transparent; }
+.bmv-btn.glass:hover { background: #fff; color: var(--navy); border-color: #fff; }
+.btn-danger { border-color: var(--red); color: var(--red); background: transparent; }
+.btn-danger:hover { background: var(--red); color: #fff; }
+.btn-ghost { color: var(--ink); border-color: transparent; }
+.btn-ghost:hover { background: var(--stone); }
+.bmv-ul {
+  text-underline-offset: 5px;
+  text-decoration: underline;
+  text-decoration-color: var(--gold);
+  text-decoration-thickness: 2px;
+  font-weight: 500;
+  color: inherit;
+}
+.bmv-ul:hover { text-decoration-color: currentColor; }
+
+.card {
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: #fff;
+  box-shadow: 0 2px 10px rgba(14, 22, 40, 0.04);
+}
+.card:hover { box-shadow: 0 10px 26px rgba(14, 22, 40, 0.07); }
+.input, .select, .textarea {
+  border-radius: var(--radius-sm);
+  border: 1px solid #a39d92;
+  background: #fff;
+  color: var(--ink);
+}
+.input:focus, .select:focus, .textarea:focus {
+  border-color: var(--navy);
+  outline: 2px solid var(--navy);
+  outline-offset: 0;
+  box-shadow: none;
+}
+.badge { border-radius: var(--radius-full); font-weight: 500; }
+.chip, .tag { border-radius: var(--radius-full); }
+
+/* ─── BookMyVakta Header (.ph — transparent on hero, solid ivory on scroll) ─── */
+.site-header.ph {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  height: var(--hh);
+  background: var(--ivory);
+  color: var(--navy);
+  border-bottom: 1px solid var(--line);
+  box-shadow: none;
+  backdrop-filter: none;
+  display: flex;
+  align-items: center;
+  transition: background .28s ease, color .28s ease, border-color .28s ease;
+}
+body.is-home .site-header.ph {
+  position: fixed;
+  left: 0;
+  right: 0;
+  border-bottom-color: transparent;
+}
+body.is-home:not(.is-solid) .site-header.ph {
+  background: transparent;
+  color: #fff;
+  border-bottom-color: transparent;
+}
+body.is-home.is-solid .site-header.ph {
+  background: var(--ivory);
+  color: var(--navy);
+  border-bottom-color: var(--line);
+}
+.ph-inner {
+  width: min(1320px, 100% - 80px);
+  margin-inline: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+}
+@media (max-width: 820px) {
+  .ph-inner { width: calc(100% - 36px); }
+}
+.ph-logo {
+  font: 500 30px/1 var(--serif);
+  letter-spacing: .005em;
+  text-decoration: none;
+  color: currentColor;
+  white-space: nowrap;
+}
+.ph-nav {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  font-size: 15.5px;
+}
+.ph-nav a:not(.bmv-btn),
+.ph-nav .ph-nav-btn {
+  background: none;
+  border: 0;
+  padding: 6px 0;
+  color: currentColor;
+  text-decoration: none;
+  font: 400 15.5px/1.2 var(--sans);
+  box-shadow: 0 1px transparent;
+  transition: box-shadow .18s ease, opacity .18s ease;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ph-nav a:not(.bmv-btn):hover,
+.ph-nav a.cur:not(.bmv-btn),
+.ph-nav .ph-nav-btn:hover {
+  box-shadow: 0 1px currentColor;
+}
+.ph-sl-badge {
+  display: inline-block;
+  font-weight: 600;
+  color: var(--navy);
+  background: var(--gold);
+  padding: 1px 7px;
+  font-size: 12.5px;
+  margin-left: 5px;
+  vertical-align: 1px;
+}
+.ph-cta {
+  border: 1px solid currentColor !important;
+  color: currentColor !important;
+  min-height: 42px !important;
+  padding: 8px 20px !important;
+  font-size: 15px !important;
+  white-space: nowrap;
+}
+.ph-cta:hover {
+  background: var(--gold) !important;
+  border-color: var(--gold) !important;
+  color: var(--navy) !important;
+}
+body.hide-quote-cta .ph-cta {
+  display: none !important;
+}
+.ph-burger {
+  display: none;
+  background: none;
+  border: 0;
+  color: currentColor;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-full);
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  transition: background .18s ease;
+}
+.ph-burger:hover {
+  background: rgba(200, 173, 127, 0.2);
+}
+.ph-user-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.ph-user-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: none;
+  border: 0;
+  color: currentColor;
+  font: 500 15px/1.2 var(--sans);
+  padding: 6px 0;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ph-user-dot {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--gold);
+  color: var(--navy);
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 700;
+  overflow: hidden;
+}
+.ph-user-dot img { width: 100%; height: 100%; object-fit: cover; }
+@media (max-width: 1080px) {
+  .ph-nav { display: none; }
+  .ph-burger { display: inline-flex; align-items: center; gap: 6px; }
+}
+
+/* ─── Hero Section ─── */
+.bmv-hero {
+  position: relative;
+  min-height: 100dvh;
+  display: flex;
+  align-items: flex-end;
+  color: #fff;
+  background: var(--navy);
+  overflow: hidden;
+}
+.bmv-hero > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 40%;
+}
+.bmv-hero::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(rgba(14, 22, 40, 0.72), rgba(14, 22, 40, 0) 28%),
+    linear-gradient(transparent 18%, rgba(11, 18, 32, 0.85) 76%, rgba(11, 18, 32, 0.96));
+}
+.bmv-hi {
+  position: relative;
+  z-index: 2;
+  padding: 150px 0 64px;
+  width: min(1320px, 100% - 80px);
+  margin-inline: auto;
+}
+@media (max-width: 820px) {
+  .bmv-hi { width: calc(100% - 36px); padding: 124px 0 46px; }
+}
+.bmv-hero h1 {
+  font-family: var(--serif);
+  font-weight: 400;
+  color: #fff;
+  font-size: clamp(46px, 7.6vw, 128px);
+  line-height: .94;
+  letter-spacing: -.015em;
+  max-width: 10.8em;
+  margin: 0;
+  text-wrap: balance;
+}
+.bmv-hr {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 28px 60px;
+  margin-top: 38px;
+  flex-wrap: wrap;
+}
+.bmv-hr p {
+  font-size: clamp(17px, 1.45vw, 21px);
+  line-height: 1.5;
+  max-width: 48ch;
+  color: rgba(255, 255, 255, 0.9);
+  margin: 0;
+}
+.bmv-hrow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-items: center;
+}
+
+/* ─── Signature Slideshow (.bmv-sig) ─── */
+.bmv-sig {
+  background: #0a101d;
+  color: #fff;
+  padding: 112px 0 0;
+}
+.bmv-sighd {
+  width: min(1320px, 100% - 80px);
+  margin: 0 auto 52px;
+  display: grid;
+  grid-template-columns: 7fr 4fr;
+  gap: 28px 72px;
+  align-items: end;
+}
+.bmv-sig h2 {
+  font-family: var(--serif);
+  font-weight: 400;
+  color: #fff;
+  font-size: clamp(40px, 6vw, 96px);
+  line-height: .95;
+  margin: 0;
+}
+.bmv-sighd p {
+  font-size: 19px;
+  line-height: 1.52;
+  color: #cfd3dc;
+  margin: 0;
+}
+.bmv-ss-stage {
+  position: relative;
+  aspect-ratio: 2.1 / 1;
+  max-height: calc(100dvh - 190px);
+  min-height: 360px;
+  width: 100%;
+  overflow: hidden;
+  background: #05080f;
+}
+.bmv-ss-s {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 1.1s ease;
+  overflow: hidden;
+}
+.bmv-ss-s.on { opacity: 1; z-index: 1; }
+.bmv-ss-s img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scale(1.001);
+  transition: transform 8s linear;
+}
+.bmv-ss.playing .bmv-ss-s.on img { transform: scale(1.06); }
+.bmv-ss-b {
+  width: min(1320px, 100% - 80px);
+  margin: 0 auto;
+  display: flex;
+  justify-content: space-between;
+  gap: 24px 56px;
+  padding: 30px 0 28px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+.bmv-ss-c {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(170px, 1fr);
+  gap: 10px 48px;
+  flex: 1;
+  min-width: 260px;
+}
+.bmv-ss-c h3 {
+  font: 400 clamp(26px, 2.5vw, 40px)/1.06 var(--serif);
+  color: #fff;
+  margin: 0;
+}
+.bmv-ss-c p {
+  color: #cfd3dc;
+  margin: 10px 0 0;
+  max-width: 56ch;
+}
+.bmv-ss-m {
+  font-size: 15px;
+  color: #cfd3dc;
+  padding-top: 6px;
+}
+.bmv-ss-m a {
+  color: #fff;
+  text-decoration: underline;
+  text-decoration-color: var(--gold);
+  text-underline-offset: 4px;
+}
+.bmv-ss-ctl {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+}
+.bmv-ss-ctl button {
+  background: none;
+  border: 0;
+  color: #fff;
+  padding: 10px 11px;
+  font-size: 15px;
+  cursor: pointer;
+}
+.bmv-ss-ctl button:hover { color: var(--gold); }
+.bmv-ss-n {
+  color: #a7adba;
+  margin-right: 10px;
+  font-variant-numeric: tabular-nums;
+  font-size: 14.5px;
+}
+.bmv-ss-th {
+  display: flex;
+  gap: 3px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.bmv-ss-th button {
+  position: relative;
+  flex: 1 0 130px;
+  aspect-ratio: 16 / 10;
+  padding: 0;
+  border: 0;
+  background: #05080f;
+  overflow: hidden;
+  opacity: .42;
+  transition: opacity .3s;
+  cursor: pointer;
+}
+.bmv-ss-th button:hover,
+.bmv-ss-th button[aria-current="true"] { opacity: 1; }
+.bmv-ss-th img { width: 100%; height: 100%; object-fit: cover; }
+.bmv-ss-th u {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 3px;
+  width: 0;
+  background: var(--gold);
+}
+.bmv-ss-th button[aria-current="true"] u { width: 100%; }
+.bmv-ss.playing .bmv-ss-th button[aria-current="true"] u { animation: bmv-pr 6.5s linear; }
+@keyframes bmv-pr { from { width: 0; } }
+
+/* ─── Network of Personalities (.bmv-net) ─── */
+.bmv-net {
+  padding: 130px 0 110px;
+  background: var(--ivory);
+}
+.bmv-nethd {
+  width: min(1320px, 100% - 80px);
+  margin: 0 auto 68px;
+  display: grid;
+  grid-template-columns: 7fr 5fr;
+  gap: 24px 72px;
+  align-items: end;
+}
+.bmv-net h2, .bmv-catsec h2, .bmv-whys h2, .bmv-voices h2 {
+  font-family: var(--serif);
+  font-weight: 400;
+  font-size: clamp(36px, 4.7vw, 72px);
+  line-height: 1.02;
+  letter-spacing: -.012em;
+  color: var(--navy);
+  margin: 0;
+  text-wrap: balance;
+}
+.bmv-lead {
+  font-size: 19px;
+  line-height: 1.56;
+  max-width: 56ch;
+  color: var(--ink);
+  margin: 0;
+}
+.bmv-lead1 {
+  display: grid;
+  grid-template-columns: minmax(0, 47vw) 1fr;
+  align-items: stretch;
+}
+.bmv-lp {
+  overflow: hidden;
+  display: block;
+  min-height: 680px;
+  position: relative;
+  background: var(--navy2);
+  border-radius: var(--radius) 0 0 var(--radius);
+}
+.bmv-lead1 {
+  width: min(1320px, 100% - 80px);
+  margin-inline: auto;
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.bmv-lp img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+  transition: transform 1s ease;
+}
+.bmv-lp:hover img { transform: scale(1.03); }
+.bmv-lt {
+  background: var(--navy);
+  color: #e9e7e1;
+  padding: 68px max(40px, calc(50vw - 660px)) 68px 68px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 18px;
+}
+.bmv-lt h3 {
+  font-family: var(--serif);
+  font-weight: 400;
+  font-size: clamp(42px, 5vw, 80px);
+  color: #fff;
+  line-height: .96;
+  margin: 0;
+}
+.bmv-ct { font-weight: 500; margin: 0; }
+.bmv-cm { font-size: 15px; color: var(--mute); margin: 0; }
+.bmv-lq {
+  font: 400 clamp(22px, 2vw, 30px)/1.22 var(--serif);
+  color: var(--gold);
+  margin: 0;
+  text-wrap: balance;
+}
+.bmv-lt ul {
+  border-top: 1px solid #3b465d;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.bmv-lt li {
+  border-bottom: 1px solid #3b465d;
+  padding: 11px 0;
+  font-size: 15.5px;
+}
+.bmv-lt .bmv-btn.light {
+  background: #fff;
+  color: var(--navy);
+  border-color: #fff;
+}
+.bmv-lt .bmv-btn.light:hover {
+  background: var(--gold);
+  border-color: var(--gold);
+  color: var(--navy);
+}
+.bmv-slb {
+  background: none;
+  border: 0;
+  padding: 8px 0;
+  font-size: 15.5px;
+  text-decoration: underline;
+  text-underline-offset: 5px;
+  text-decoration-thickness: 1px;
+  color: inherit;
+  cursor: pointer;
+}
+.bmv-slb.on { text-decoration-color: var(--gold); text-decoration-thickness: 2px; }
+
+/* Staggered 5-speaker asymmetric grid */
+.bmv-five {
+  width: min(1320px, 100% - 80px);
+  margin: 110px auto 0;
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  column-gap: 32px;
+}
+.bmv-five article > a {
+  display: block;
+  overflow: hidden;
+  aspect-ratio: 4 / 5;
+  background: var(--stone);
+  border-radius: var(--radius);
+}
+.bmv-five img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+  transition: transform .9s cubic-bezier(.2, .7, .2, 1);
+}
+.bmv-five article:hover img { transform: scale(1.035); }
+.bmv-five article > div {
+  padding-top: 18px;
+  display: grid;
+  gap: 5px;
+  justify-items: start;
+}
+.bmv-five h3 {
+  font-family: var(--serif);
+  font-weight: 400;
+  font-size: 29px;
+  line-height: 1.08;
+  color: var(--navy);
+  margin: 0;
+}
+.bmv-five h3 a { text-decoration: none; color: inherit; }
+.bmv-five h3 a:hover { text-decoration: underline; text-decoration-color: var(--gold); text-underline-offset: 5px; }
+.bmv-p0 { grid-column: 1 / 7; }
+.bmv-p0 h3 { font-size: 42px !important; }
+.bmv-p1 { grid-column: 8 / 13; margin-top: 140px; }
+.bmv-p2 { grid-column: 2 / 6; margin-top: 72px; }
+.bmv-p3 { grid-column: 7 / 10; margin-top: 120px; }
+.bmv-p4 { grid-column: 10 / 13; margin-top: 64px; }
+.bmv-netft {
+  width: min(1320px, 100% - 80px);
+  margin: 76px auto 0;
+  text-align: center;
+}
+
+/* ─── Category Mosaic Wall (.bmv-wall) ─── */
+.bmv-catsec { padding: 0 0 3px; background: var(--ivory); }
+.bmv-catsec-hd {
+  width: min(1320px, 100% - 80px);
+  margin: 0 auto 48px;
+}
+.bmv-catsec-hd h2 { max-width: 13em; }
+.bmv-wall {
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  grid-auto-rows: 390px;
+  gap: 3px;
+  background: var(--navy);
+}
+.bmv-wall a {
+  position: relative;
+  overflow: hidden;
+  color: #fff;
+  text-decoration: none;
+  background: var(--navy2);
+}
+.bmv-wall img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 1.1s cubic-bezier(.2, .7, .2, 1);
+}
+.bmv-wall a:hover img { transform: scale(1.045); }
+.bmv-wall a::after {
+  content: '';
+  position: absolute;
+  inset: 30% 0 0;
+  background: linear-gradient(transparent, rgba(11, 18, 32, 0.92));
+}
+.bmv-wall span {
+  position: absolute;
+  left: 24px;
+  right: 18px;
+  bottom: 22px;
+  z-index: 1;
+}
+.bmv-wall b {
+  display: block;
+  font: 400 clamp(24px, 2.4vw, 38px)/1.04 var(--serif);
+}
+.bmv-wall small {
+  color: #dcdfe6;
+  font-size: 14.5px;
+  display: block;
+  margin-top: 6px;
+}
+.bmv-w0 { grid-column: span 5; }
+.bmv-w1 { grid-column: span 4; }
+.bmv-w2 { grid-column: span 3; }
+.bmv-w3 { grid-column: span 3; }
+.bmv-w4 { grid-column: span 3; }
+.bmv-w5 { grid-column: span 3; }
+.bmv-w6 { grid-column: span 3; }
+.bmv-w7 { grid-column: span 4; }
+.bmv-w8 { grid-column: span 3; }
+.bmv-w9 { grid-column: span 5; }
+.bmv-w10 { grid-column: span 6; }
+.bmv-w11 { grid-column: span 6; }
+
+/* ─── Stone "Why organizations work with us" / 6-Step Workflow ─── */
+.bmv-whys {
+  background: var(--stone);
+  padding: 124px 0;
+}
+.bmv-whyg {
+  width: min(1320px, 100% - 80px);
+  margin-inline: auto;
+  display: grid;
+  grid-template-columns: 5fr 6fr;
+  gap: 96px;
+  align-items: start;
+}
+.bmv-whyl {
+  position: sticky;
+  top: calc(var(--hh) + 32px);
+}
+.bmv-whyl figure {
+  position: relative;
+  margin: 42px 0 0;
+  aspect-ratio: 5 / 4;
+  overflow: hidden;
+  background: var(--navy2);
+  border-radius: var(--radius);
+}
+.bmv-whyl img { width: 100%; height: 100%; object-fit: cover; }
+.bmv-whys dl { margin: 0; }
+.bmv-whys dl > div {
+  border-top: 1px solid #bdb6a8;
+  padding: 24px 0 28px;
+}
+.bmv-whys dl > div:last-child { border-bottom: 1px solid #bdb6a8; }
+.bmv-whys dt {
+  font: 400 clamp(24px, 2.2vw, 33px)/1.12 var(--serif);
+  color: var(--navy);
+}
+.bmv-whys dd {
+  margin: 8px 0 0;
+  max-width: 54ch;
+  color: var(--ink);
+}
+
+/* ─── Voices / Testimonials (.bmv-voices) ─── */
+.bmv-voices {
+  background: #fff;
+  padding: 118px 0;
+}
+.bmv-voices-in {
+  width: min(1320px, 100% - 80px);
+  margin-inline: auto;
+}
+.bmv-vg1 {
+  display: grid;
+  grid-template-columns: 7fr 4fr;
+  gap: 56px 88px;
+  margin-top: 58px;
+}
+.bmv-vg1 .bmv-q0 { grid-row: span 2; }
+.bmv-voices blockquote { margin: 0; }
+.bmv-voices blockquote p {
+  font: 400 27px/1.24 var(--serif);
+  color: var(--navy);
+  text-wrap: balance;
+  margin: 0;
+}
+.bmv-voices .bmv-q0 p {
+  font-size: clamp(34px, 4.2vw, 62px);
+  line-height: 1.04;
+}
+.bmv-voices footer {
+  margin-top: 18px;
+  font-size: 15.5px;
+  color: var(--ink);
+}
+.bmv-voices footer small {
+  display: block;
+  margin-top: 4px;
+  color: var(--mute);
+  font-size: 14px;
+}
+
+/* ─── Closing Full-Bleed CTA (.bmv-cta) ─── */
+.bmv-cta {
+  position: relative;
+  color: #fff;
+  background: var(--navy);
+  min-height: min(680px, 82dvh);
+  display: flex;
+  align-items: flex-end;
+  padding: 100px 0 80px;
+  overflow: hidden;
+}
+.bmv-cta > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.bmv-cta::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(rgba(11, 18, 32, 0.25), rgba(11, 18, 32, 0.90));
+}
+.bmv-cta-in {
+  position: relative;
+  z-index: 1;
+  width: min(1320px, 100% - 80px);
+  margin-inline: auto;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 36px;
+  flex-wrap: wrap;
+}
+.bmv-cta h2 {
+  font-family: var(--serif);
+  font-weight: 400;
+  color: #fff;
+  font-size: clamp(42px, 6.8vw, 114px);
+  line-height: .94;
+  max-width: 8.8em;
+  margin: 0;
+}
+
+/* ─── Midnight Architectural Footer (.bmv-pf) ─── */
+.site-footer.bmv-pf {
+  background: #080d18;
+  color: #cdd1da;
+  padding: 86px 0 34px;
+  font-size: 15.5px;
+  border-top: 0;
+  margin-top: auto;
+}
+.bmv-pf-in {
+  width: min(1320px, 100% - 80px);
+  margin-inline: auto;
+}
+.bmv-ftop {
+  display: grid;
+  grid-template-columns: 6fr 5fr;
+  gap: 44px 80px;
+}
+.bmv-flogo {
+  font: 400 clamp(50px, 7.6vw, 116px)/.9 var(--serif);
+  color: #fff;
+  margin: 0;
+  letter-spacing: -.01em;
+}
+.bmv-fcon {
+  display: grid;
+  gap: 5px;
+  margin-top: 22px;
+}
+.bmv-fcon a {
+  color: #fff;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  text-decoration-color: var(--gold);
+  justify-self: start;
+}
+.bmv-flinks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 30px;
+  border-top: 1px solid #2a3449;
+  margin-top: 54px;
+  padding-top: 24px;
+  align-items: baseline;
+}
+.bmv-flinks a {
+  color: #fff;
+  text-decoration: none;
+  padding: 4px 0;
+}
+.bmv-flinks a:hover { text-decoration: underline; text-decoration-color: var(--gold); }
+.bmv-fine {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px 40px;
+  flex-wrap: wrap;
+  font-size: 13.5px;
+  margin-top: 30px;
+  color: #a3a9b6;
+}
+.bmv-fine a {
+  color: #cdd1da;
+  text-decoration: none;
+  margin-right: 18px;
+}
+.bmv-fine a:hover { text-decoration: underline; color: #fff; }
+
+.site-footer.bmv-pf.bmv-pf-minimal {
+  padding: 28px 0;
+  background: #080d18;
+  color: #cdd1da;
+  font-size: 13.5px;
+}
+.bmv-legal-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  align-items: center;
+}
+.bmv-legal-links a {
+  color: #cdd1da;
+  text-decoration: none;
+  margin-right: 0;
+  white-space: nowrap;
+}
+.bmv-legal-links a:hover {
+  color: #fff;
+  text-decoration: underline;
+  text-decoration-color: var(--gold);
+}
+/* ─── BookMyVakta Editorial Speaker Cards & Directory ─── */
+.speaker-card {
+  border: 1px solid var(--line) !important;
+  border-radius: var(--radius) !important;
+  background: #fff !important;
+  box-shadow: 0 2px 10px rgba(14, 22, 40, 0.04) !important;
+  overflow: hidden;
+}
+.speaker-card .speaker-banner {
+  border-radius: var(--radius) var(--radius) 0 0;
+  aspect-ratio: 4 / 5;
+  height: auto !important;
+}
+.speaker-card .speaker-banner-scrim {
+  background: linear-gradient(transparent 45%, rgba(11, 18, 32, 0.65));
+}
+.speaker-card .speaker-card-body {
+  padding: 18px 18px 16px !important;
+}
+.speaker-card .speaker-card-body h3 {
+  font-family: var(--serif);
+  font-weight: 400;
+  font-size: 26px;
+  line-height: 1.1;
+  color: var(--navy);
+  margin: 0 0 4px;
+}
+.speaker-card .speaker-headline {
+  font-size: 15px;
+  color: var(--ink);
+  font-weight: 500;
+}
+.speaker-card .speaker-bio {
+  font-size: 14.5px;
+  color: var(--mute);
+}
+.speaker-card .speaker-photo-rating {
+  background: rgba(14, 22, 40, 0.85) !important;
+  color: #fff !important;
+  border-radius: var(--radius-full) !important;
+  font-weight: 500;
+}
+.speaker-card .card-action-btn {
+  border-radius: var(--radius-full) !important;
+}
+
+/* ─── BookMyVakta Admin Sidebar (Deep Navy #0e1628 + Gold active rule) ─── */
+.admin-sidebar {
+  background: var(--navy) !important;
+  color: #dfe2ea !important;
+  border: 0 !important;
+  padding: 20px 0 18px !important;
+  border-radius: var(--radius) !important;
+}
+.admin-sidebar-head {
+  padding: 0 22px 16px !important;
+  border-bottom: 1px solid #27324b !important;
+}
+.admin-sidebar-head strong {
+  color: #fff !important;
+  font-family: var(--serif);
+  font-size: 1.12rem;
+  font-weight: 400;
+}
+.admin-sidebar-head span {
+  color: var(--gold) !important;
+}
+.admin-nav-btn {
+  padding: 9px 22px !important;
+  border-radius: 0 !important;
+  color: #dfe2ea !important;
+  font-weight: 400 !important;
+  font-size: 15px !important;
+  border: 0 !important;
+}
+.admin-nav-btn:hover {
+  background: rgba(255, 255, 255, 0.05) !important;
+  color: var(--gold) !important;
+}
+.admin-nav-btn.active {
+  background: transparent !important;
+  color: #fff !important;
+  font-weight: 600 !important;
+  box-shadow: inset 3px 0 var(--gold);
+}
+.admin-nav-btn.danger {
+  color: #e89aa2 !important;
+  border-top: 1px solid #27324b !important;
+  margin-top: 10px !important;
+  padding-top: 14px !important;
+}
+.kpi-strip {
+  gap: 0.9rem !important;
+  border: 0 !important;
+}
+.kpi-card {
+  border: 1px solid var(--line) !important;
+  background: #fff !important;
+  border-radius: var(--radius-sm) !important;
+  box-shadow: 0 2px 8px rgba(14, 22, 40, 0.04) !important;
+}
+.kpi-card strong {
+  font-family: var(--serif) !important;
+  font-weight: 400 !important;
+  font-size: 2.2rem !important;
+  color: var(--navy) !important;
+}
+.kpi-card.highlight strong { color: #8c6a32 !important; }
+
+/* Page headings match editorial serif */
+.page-header h1,
+.modal-head h3,
+.drawer-head h3 {
+  font-family: var(--serif);
+  font-weight: 400;
+  color: var(--navy);
+}
+.page-header h1 span { color: #8c6a32; }
+
+/* Speaker detail hero & overlays in BookMyVakta navy/gold with rounded personalized corners */
+.detail-hero {
+  background: var(--navy) !important;
+  border-radius: var(--radius) !important;
+  border-bottom: 3px solid var(--gold);
+}
+.detail-hero h1 {
+  font-family: var(--serif);
+  font-weight: 400;
+  letter-spacing: -.01em;
+}
+.detail-hero .speaker-avatar {
+  border-radius: var(--radius-sm) !important;
+  border: 2px solid var(--gold);
+}
+
+/* ─── Responsive Breakpoints ─── */
+@media (max-width: 1024px) {
+  .bmv-sighd,
+  .bmv-nethd,
+  .bmv-whyg,
+  .bmv-ftop { grid-template-columns: 1fr; gap: 28px; }
+  .bmv-lead1 { grid-template-columns: 1fr; }
+  .bmv-lp { min-height: 460px; border-radius: 0; }
+  .bmv-lt { padding: 48px 36px; }
+  .bmv-whyl { position: static; }
+  .bmv-five { display: grid; grid-template-columns: repeat(2, 1fr); gap: 40px 24px; margin-top: 64px; }
+  .bmv-p0, .bmv-p1, .bmv-p2, .bmv-p3, .bmv-p4 { grid-column: auto; margin-top: 0 !important; }
+  .bmv-wall { grid-template-columns: repeat(2, 1fr); grid-auto-rows: 280px; }
+  .bmv-w0, .bmv-w1, .bmv-w2, .bmv-w3, .bmv-w4, .bmv-w5, .bmv-w6, .bmv-w7, .bmv-w8, .bmv-w9, .bmv-w10, .bmv-w11 { grid-column: span 1; }
+  .bmv-vg1 { grid-template-columns: 1fr; gap: 36px; }
+  .bmv-vg1 .bmv-q0 { grid-row: auto; }
+}
+@media (max-width: 680px) {
+  .bmv-sighd, .bmv-nethd, .bmv-five, .bmv-netft, .bmv-catsec-hd, .bmv-whyg, .bmv-voices-in, .bmv-cta-in, .bmv-pf-in, .bmv-ss-b {
+    width: calc(100% - 36px);
+  }
+  .bmv-five { grid-template-columns: 1fr; }
+  .bmv-wall { grid-template-columns: 1fr; grid-auto-rows: 250px; }
+  .bmv-ss-c { grid-template-columns: 1fr; }
+  .bmv-ss-stage { aspect-ratio: 4 / 3; min-height: 260px; }
+  .bmv-net { padding: 72px 0 64px; }
+  .bmv-whys { padding: 72px 0; }
+  .bmv-voices { padding: 68px 0; }
+  .bmv-sig { padding-top: 72px; }
+  .bmv-lt { padding: 40px 22px; }
+}

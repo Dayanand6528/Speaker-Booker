@@ -2170,12 +2170,15 @@ export function registerPaymentRoutes(router) {
     if (status === 'REJECTED' && !adminNotes) {
       throw new AppError(400, 'Please provide a reason when rejecting a refund request.');
     }
-    const approvedAmount = body.approvedAmount !== undefined && body.approvedAmount !== ''
+    const grossBase = Number(row.gross_amount || row.requested_amount || 0);
+    const rawApproved = body.approvedAmount !== undefined && body.approvedAmount !== ''
       ? Number(body.approvedAmount)
       : (row.approved_amount ?? row.requested_amount ?? row.amount);
-    if (approvedAmount !== null && (!Number.isFinite(approvedAmount) || approvedAmount < 0 || approvedAmount > Number(row.gross_amount || row.requested_amount || 0))) {
+    if (rawApproved !== null && (!Number.isFinite(rawApproved) || rawApproved < 0 || rawApproved > grossBase)) {
       throw new AppError(400, 'Approved refund amount cannot exceed the original payment amount.');
     }
+    const approvedAmount = rawApproved === null ? null : Math.round((rawApproved + Number.EPSILON) * 100) / 100;
+    const derivedFee = approvedAmount === null ? 0 : Math.max(0, Math.round((grossBase - approvedAmount + Number.EPSILON) * 100) / 100);
     const refundTxnRef = optionalString(body.refundTxnRef, 'refundTxnRef', 120) || row.refund_txn_ref || null;
     const assignedAdminId = body.assignedAdminId !== undefined ? (body.assignedAdminId || null) : (row.assigned_admin_id || admin.id);
     const now = nowIso();
@@ -2184,7 +2187,7 @@ export function registerPaymentRoutes(router) {
       const prevStatus = row.status;
       tx.prepare(`
         UPDATE refund_requests
-        SET status = ?, approved_amount = ?, amount = COALESCE(?, amount),
+        SET status = ?, approved_amount = ?, cancellation_fee = ?, amount = COALESCE(?, amount),
             refund_txn_ref = ?, admin_notes = COALESCE(?, admin_notes),
             assigned_admin_id = ?,
             approved_by_id = CASE WHEN ? IN ('APPROVED','PARTIALLY_REFUNDED','REFUNDED') THEN ? ELSE approved_by_id END,
@@ -2192,7 +2195,7 @@ export function registerPaymentRoutes(router) {
             processed_at = CASE WHEN ? IN ('PARTIALLY_REFUNDED','REFUNDED') THEN COALESCE(processed_at, ?) ELSE processed_at END,
             updated_at = ?
         WHERE id = ?
-      `).run(status, approvedAmount, approvedAmount, refundTxnRef, adminNotes, assignedAdminId, status, admin.id, status, now, status, now, now, row.id);
+      `).run(status, approvedAmount, derivedFee, approvedAmount, refundTxnRef, adminNotes, assignedAdminId, status, admin.id, status, now, status, now, now, row.id);
 
       tx.prepare(`
         INSERT INTO refund_status_history (id, refund_request_id, from_status, to_status, actor_id, actor_role, remarks, created_at)

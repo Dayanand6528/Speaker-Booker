@@ -113,7 +113,9 @@ export function categoryLabel(code = '') {
     .replace(/_/g, ' ')
     .replace(/\bAND\b/g, '&')
     .toLowerCase()
-    .replace(/\b\w/g, (c) => c.toUpperCase());
+    .replace(/\b\w/g, (c) => c.toUpperCase())
+    .replace(/\bAi\b/g, 'AI')
+    .replace(/\bCsr\b/g, 'CSR');
 }
 
 export function bookingWorkflowIndex(status) {

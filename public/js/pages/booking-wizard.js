@@ -337,7 +337,7 @@ export async function renderBookingWizard(container, { query, user, refreshAuth 
               ${form.notes ? `<div class="card" style="background:var(--bg-subtle);padding:0.9rem;margin-bottom:1rem"><strong class="text-sm">Notes</strong><p class="text-sm text-muted" style="margin:0.25rem 0 0">${escapeHtml(form.notes)}</p></div>` : ''}
               <label class="checkbox-line">
                 <input type="checkbox" name="consentGranted" ${form.consentGranted ? 'checked' : ''} required />
-                <span>I consent to Speaker Booker processing this event brief under the <a href="/legal/privacy" class="btn-link" data-link>Privacy Policy</a> and <a href="/legal/terms" class="btn-link" data-link>Terms</a> (DPDP Act 2023).</span>
+                <span>I consent to BookMyVakta processing this event brief under the <a href="/legal/privacy" class="btn-link" data-link>Privacy Policy</a> and <a href="/legal/terms" class="btn-link" data-link>Terms</a> (DPDP Act 2023).</span>
               </label>
             `
                 : ''

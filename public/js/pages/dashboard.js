@@ -46,7 +46,10 @@ export async function renderDashboard(container, { user, query, navigate, onAuth
   const paintShell = async () => {
     container.innerHTML = `
       <div class="container">
-        <button type="button" class="btn btn-secondary btn-sm admin-mobile-toggle" id="adm-mob-btn">☰ Admin Menu</button>
+        <button type="button" class="btn btn-secondary btn-sm admin-mobile-toggle" id="adm-mob-btn" aria-label="Toggle admin menu">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>
+          <span>Admin Menu</span>
+        </button>
         <div class="admin-shell">
           <aside class="admin-sidebar ${mobileMenuOpen ? 'open' : ''}" id="adm-sidebar">
             <div class="admin-sidebar-head">
@@ -456,10 +459,17 @@ export async function renderDashboard(container, { user, query, navigate, onAuth
         </form>
       `,
       onMount: (_r, close) => {
+        const round2 = (n) => Math.round((Number(n || 0) + Number.EPSILON) * 100) / 100;
         const calc = () => {
-          const sub = Number(document.getElementById('qf-fee').value || 0) + Number(document.getElementById('qf-travel').value || 0) + Number(document.getElementById('qf-acc').value || 0) + Number(document.getElementById('qf-other').value || 0);
-          const tx = sub * (Number(document.getElementById('qf-tax').value || 0) / 100);
-          document.getElementById('qf-preview').innerHTML = `Subtotal: <strong>${formatCurrency(sub)}</strong> • Tax: <strong>${formatCurrency(tx)}</strong> • Final Amount: <strong>${formatCurrency(sub + tx)}</strong> (private until sent)`;
+          const fee = Number(document.getElementById('qf-fee').value || 0);
+          const travel = Number(document.getElementById('qf-travel').value || 0);
+          const acc = Number(document.getElementById('qf-acc').value || 0);
+          const other = Number(document.getElementById('qf-other').value || 0);
+          const taxPct = Number(document.getElementById('qf-tax').value || 0);
+          const sub = round2(fee + travel + acc + other);
+          const tx = round2(sub * (taxPct / 100));
+          const total = round2(sub + tx);
+          document.getElementById('qf-preview').innerHTML = `Subtotal: <strong>${formatCurrency(sub)}</strong> • Tax (${taxPct}%): <strong>${formatCurrency(tx)}</strong> • Final Amount: <strong>${formatCurrency(total)}</strong> (private until sent)`;
         };
         ['qf-fee', 'qf-travel', 'qf-acc', 'qf-other', 'qf-tax'].forEach((id) => document.getElementById(id).addEventListener('input', calc));
         calc();

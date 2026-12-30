@@ -77,7 +77,7 @@ describe('Speaker Booker Node.js API & Workflow', () => {
       const page = await req(spaRoute);
       assert.equal(page.status, 200, `Expected 200 for ${spaRoute}`);
       assert.match(page.headers.get('content-type'), /text\/html/);
-      assert.match(page.text, /SpeakerBooker|Speaker Booker/);
+      assert.match(page.text, /BookMyVakta|SpeakerBooker|Speaker Booker/);
     }
 
     const css = await req('/styles.css');

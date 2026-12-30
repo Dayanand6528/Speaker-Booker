@@ -68,8 +68,8 @@ function brandPanelHtml(mode) {
   return `
     <div class="auth-brand-side">
       <div>
-        <span class="badge badge-light">${mode === 'login' ? 'Curated Keynote Bureau' : 'Join Speaker Booker'}</span>
-        <h2>${mode === 'login' ? 'Sign in to book verified experts.' : 'Sign up for Speaker Booker.'}</h2>
+        <span class="badge badge-light">${mode === 'login' ? 'BookMyVakta' : 'Join BookMyVakta'}</span>
+        <h2>${mode === 'login' ? 'Sign in to BookMyVakta.' : 'Sign up for BookMyVakta.'}</h2>
         <p style="font-size:0.9rem;opacity:0.86;margin:0">
           Every booking passes through our coordination team to verify real speaker availability, prepare a private quotation PDF, and confirm manually after payment verification.
         </p>

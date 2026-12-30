@@ -8,7 +8,7 @@ export async function renderAbout(container) {
     <div class="container reveal" style="max-width:860px">
       <div class="page-header">
         <div>
-          <h1>About <span>${escapeHtml(c.organizationName || 'Speaker Booker')}</span></h1>
+          <h1>About <span>${escapeHtml(c.organizationName || 'BookMyVakta')}</span></h1>
           <p>Human-coordinated speaker discovery, custom quotation preparation, and verified booking management across India.</p>
         </div>
         <a href="/speakers" class="btn btn-primary btn-sm" data-link>Browse Speakers</a>
@@ -16,12 +16,12 @@ export async function renderAbout(container) {
 
       <div class="card mb-2">
         <h3 style="margin:0 0 0.5rem">Our Booking Model</h3>
-        <p class="text-muted">Speaker Booker connects colleges, universities, corporates, and event organizers with verified keynote speakers, educators, founders, and industry practitioners. Commercial fees are never published openly — every request receives a private, itemized quotation prepared and reviewed by our team.</p>
+        <p class="text-muted">BookMyVakta connects colleges, universities, corporates, and event organizers with verified keynote speakers, educators, founders, and industry practitioners. Commercial fees are never published openly — every request receives a private, itemized quotation prepared and reviewed by our team.</p>
         <p class="text-muted" style="margin-bottom:0">Once you accept a quotation, our customer-care desk coordinates payment directly and manually verifies proof before final confirmation. Complete booking, quotation, payment, and refund records remain accessible in your dashboard.</p>
       </div>
 
       <div class="support-strip">
-        <div class="support-item"><span>Customer Care</span><strong>${escapeHtml(c.customerCareEmail || 'support@speakerbooker.in')}</strong></div>
+        <div class="support-item"><span>Customer Care</span><strong>${escapeHtml(c.customerCareEmail || 'hello@bookmyvakta.in')}</strong></div>
         <div class="support-item"><span>Phone Desk</span><strong>${escapeHtml(c.customerCarePhone || '+91 98200 10001')}</strong></div>
         <div class="support-item"><span>Base Office</span><strong>${escapeHtml(c.officeCity || 'New Delhi, India')}</strong></div>
       </div>
@@ -45,7 +45,7 @@ export async function renderContact(container) {
       <div class="support-strip mb-2">
         <div class="support-item">
           <span>Email</span>
-          <strong><a href="mailto:${escapeHtml(c.customerCareEmail || 'support@speakerbooker.in')}" class="btn-link">${escapeHtml(c.customerCareEmail || 'support@speakerbooker.in')}</a></strong>
+          <strong><a href="mailto:${escapeHtml(c.customerCareEmail || 'hello@bookmyvakta.in')}" class="btn-link">${escapeHtml(c.customerCareEmail || 'hello@bookmyvakta.in')}</a></strong>
         </div>
         <div class="support-item">
           <span>Phone</span>

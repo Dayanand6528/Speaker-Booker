@@ -369,10 +369,14 @@ export function registerQuotationRoutes(router) {
     const taxPercent = body.taxPercent !== undefined && body.taxPercent !== ''
       ? (optionalPositiveNumber(body.taxPercent, 'taxPercent') ?? 0)
       : Number(care.defaultTaxPercent ?? 18);
+    if (taxPercent > 100) {
+      throw new AppError(400, 'Tax percentage must be between 0% and 100%.');
+    }
 
-    const subtotal = Math.round((speakerFee + travelCharges + accommodationCharges + otherCharges) * 100) / 100;
-    const taxAmount = Math.round((subtotal * (taxPercent / 100)) * 100) / 100;
-    const finalAmount = Math.round((subtotal + taxAmount) * 100) / 100;
+    const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+    const subtotal = round2(speakerFee + travelCharges + accommodationCharges + otherCharges);
+    const taxAmount = round2(subtotal * (taxPercent / 100));
+    const finalAmount = round2(subtotal + taxAmount);
 
     if (finalAmount <= 0) {
       throw new AppError(400, 'Quotation total must be greater than ₹0.');
@@ -519,10 +523,14 @@ export function registerQuotationRoutes(router) {
     const accommodationCharges = body.accommodationCharges !== undefined ? (optionalPositiveNumber(body.accommodationCharges, 'accommodationCharges') ?? 0) : Number(row.accommodation_charges || 0);
     const otherCharges = body.otherCharges !== undefined ? (optionalPositiveNumber(body.otherCharges, 'otherCharges') ?? 0) : Number(row.other_charges || 0);
     const taxPercent = body.taxPercent !== undefined ? (optionalPositiveNumber(body.taxPercent, 'taxPercent') ?? 0) : Number(row.tax_percent ?? 18);
+    if (taxPercent > 100) {
+      throw new AppError(400, 'Tax percentage must be between 0% and 100%.');
+    }
 
-    const subtotal = Math.round((speakerFee + travelCharges + accommodationCharges + otherCharges) * 100) / 100;
-    const taxAmount = Math.round((subtotal * (taxPercent / 100)) * 100) / 100;
-    const finalAmount = Math.round((subtotal + taxAmount) * 100) / 100;
+    const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+    const subtotal = round2(speakerFee + travelCharges + accommodationCharges + otherCharges);
+    const taxAmount = round2(subtotal * (taxPercent / 100));
+    const finalAmount = round2(subtotal + taxAmount);
     if (finalAmount <= 0) throw new AppError(400, 'Quotation total must be greater than ₹0.');
 
     const validityDate = body.validityDate !== undefined ? optionalString(body.validityDate, 'validityDate', 20) : row.validity_date;

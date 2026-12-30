@@ -82,7 +82,7 @@ export async function renderInvoice(container, { params, user, navigate }) {
         </div>
 
         <p class="text-subtle text-sm mt-3" style="text-align:center">
-          Computer-generated invoice verified by Speaker Booker.
+          Computer-generated invoice verified by BookMyVakta.
         </p>
       </div>
     </div>

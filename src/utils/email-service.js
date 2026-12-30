@@ -115,8 +115,8 @@ export function getPlatformCareSettings(db = getDb()) {
     try { map[r.key] = JSON.parse(r.value_json); } catch { map[r.key] = r.value_json; }
   }
   return {
-    organizationName: map.organization_name || 'Speaker Booker',
-    customerCareEmail: map.customer_care_email || 'support@speakerbooker.in',
+    organizationName: map.organization_name || 'BookMyVakta',
+    customerCareEmail: map.customer_care_email || 'hello@bookmyvakta.in',
     customerCarePhone: map.customer_care_phone || '+91 98200 10001',
     supportHours: map.support_hours || 'Mon–Sat, 9:30 AM – 6:30 PM IST',
     officeCity: map.office_city || 'New Delhi, India',
@@ -146,7 +146,7 @@ function wrapEmailHtml(title, bodyText, org) {
     <table width="100%" cellpadding="0" cellspacing="0" style="max-width:580px;margin:0 auto;background:#ffffff;border:1px solid #e1dc98;border-radius:14px;overflow:hidden;">
       <tr>
         <td style="background:#151822;padding:20px 26px;color:#ffffff;border-bottom:4px solid #e6b400;">
-          <span style="font-size:20px;font-weight:700;">${escapeHtml(org.organizationName || 'Speaker Booker')}</span>
+          <span style="font-size:20px;font-weight:700;">${escapeHtml(org.organizationName || 'BookMyVakta')}</span>
           <span style="display:block;font-size:12px;color:#d4d4d8;margin-top:3px;">${escapeHtml(title)}</span>
         </td>
       </tr>

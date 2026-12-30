@@ -229,6 +229,7 @@ export async function renderSpeakers(container, { query }) {
             <tbody>
               ${list.map((s) => {
                 const saved = store.isSaved(s.id);
+                const compared = store.isCompared(s.id);
                 return `
                   <tr>
                     <td>
@@ -247,6 +248,7 @@ export async function renderSpeakers(container, { query }) {
                     <td>
                       <div class="flex-gap">
                         <button type="button" class="btn btn-ghost btn-sm ${saved ? 'active' : ''}" data-toggle-save="${escapeHtml(s.id)}" title="Save">${icons.bookmark(saved)}</button>
+                        <button type="button" class="btn btn-secondary btn-sm ${compared ? 'active' : ''}" data-toggle-compare="${escapeHtml(s.id)}">${compared ? '✓ Added' : '+ Compare'}</button>
                         <a href="/speakers/${escapeHtml(s.slug || s.id)}" class="btn btn-secondary btn-sm" data-link>View Profile</a>
                         <a href="/request?speaker=${encodeURIComponent(s.slug || s.id)}" class="btn btn-primary btn-sm" data-link>Request Quote</a>
                       </div>

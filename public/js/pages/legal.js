@@ -5,7 +5,7 @@ const LEGAL_DOCS = {
     title: 'Privacy Policy',
     updated: 'Policy Version 2026-01 • India (DPDP Act, 2023)',
     sections: [
-      ['Information We Collect', 'We collect account details (name, email, organization, phone), event booking briefs, consent records, and payment status metadata required to operate our curated booking service. Complete card numbers and UPI PINs are never stored by Speaker Booker.'],
+      ['Information We Collect', 'We collect account details (name, email, organization, phone), event booking briefs, consent records, and payment status metadata required to operate our curated booking service. Complete card numbers and UPI PINs are never stored by BookMyVakta.'],
       ['How We Use Your Data', 'Your data is used strictly to review booking requests, verify speaker availability, issue payment requests, generate invoices, prevent abuse/fraud, and provide customer support.'],
       ['Private Speaker Information', 'Speaker personal phone numbers, direct emails, and internal pricing notes are stored strictly for Admin coordination and are never exposed through public profiles or APIs.'],
       ['Third-Party Services', 'Payments are processed via Razorpay (or server-verified sandbox in local testing). Authentication, cloud hosting, and transactional email providers operate under their respective privacy terms when configured in production.'],
@@ -17,7 +17,7 @@ const LEGAL_DOCS = {
     title: 'Terms & Conditions',
     updated: 'Policy Version 2026-01 • Governed by Indian Law',
     sections: [
-      ['Platform Model & Central Authority', 'Speaker Booker operates strictly as a curated, administrator-controlled booking bureau. Submitting a request does NOT book, reserve, allocate, or confirm any speaker. Only the Admin may approve, allocate, price, and confirm a booking.'],
+      ['Platform Model & Central Authority', 'BookMyVakta operates strictly as a curated, administrator-controlled booking bureau. Submitting a request does NOT book, reserve, allocate, or confirm any speaker. Only the Admin may approve, allocate, price, and confirm a booking.'],
       ['Booking & Payment Obligations', 'Final charges, session terms, and applicable GST are set by the Admin after verifying speaker availability. Bookings are confirmed only after server-side payment verification and final Admin approval.'],
       ['Availability Disclaimer', 'Unverified or public calendar windows do not guarantee speaker availability until personally confirmed by the speaker and administrator.'],
       ['Cancellations, Refunds & Force Majeure', 'Cancellations made after payment are subject to a 10% cancellation and processing fee deduction (90% eligible for refund upon Admin review). See our Cancellation & Refund Policy for full terms. Neither party is liable for delays caused by force majeure events beyond reasonable control.'],
@@ -75,7 +75,7 @@ const LEGAL_DOCS = {
     title: 'Disclaimer & TEDx Non-Affiliation Notice',
     updated: 'Policy Version 2026-01',
     sections: [
-      ['TED / TEDx Independence', 'Speaker Booker is an independent curated speaker bureau. We are NOT affiliated with, sponsored by, or endorsed by TED or TEDx. Any reference to TEDx speaking experience applies solely to an individual speaker’s independently verified speaking history.'],
+      ['TED / TEDx Independence', 'BookMyVakta is an independent curated speaker bureau. We are NOT affiliated with, sponsored by, or endorsed by TED or TEDx. Any reference to TEDx speaking experience applies solely to an individual speaker’s independently verified speaking history.'],
       ['Legal Notice', 'Legal templates provided in this application are designed for Indian operations (DPDP Act 2023, IT Act 2000) and should be reviewed by qualified legal counsel before commercial production launch.'],
     ],
   },

@@ -22,7 +22,7 @@ export function registerDashboardRoutes(router) {
     const totalUsers = db.prepare('SELECT COUNT(*) AS c FROM profiles').get().c;
     const totalBookings = db.prepare('SELECT COUNT(*) AS c FROM booking_requests').get().c;
     const confirmedBookings = db.prepare(`SELECT COUNT(*) AS c FROM booking_requests WHERE status IN ('BOOKING_CONFIRMED','BOOKING_COMPLETED')`).get().c;
-    const revenueCaptured = db.prepare(`SELECT COALESCE(SUM(amount), 0) AS total FROM payment_requests WHERE status = 'CAPTURED'`).get().total;
+    const revenueCaptured = db.prepare(`SELECT COALESCE(SUM(COALESCE(NULLIF(amount_received, 0), amount)), 0) AS total FROM payment_requests WHERE status = 'CAPTURED'`).get().total;
     const refundsTotal = db.prepare(`SELECT COALESCE(SUM(amount), 0) AS total FROM refund_requests WHERE status IN ('PROCESSED','REFUNDED','PARTIALLY_REFUNDED')`).get().total;
 
     sendJson(res, 200, {

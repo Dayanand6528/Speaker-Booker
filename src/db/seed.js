@@ -770,7 +770,7 @@ export function ensurePlatformSeedData(db = getDb()) {
     VALUES (?, ?, ?, ?, ?)
   `);
   [
-    ['organization_name', 'Speaker Booker', 'Organization display name on emails and PDFs'],
+    ['organization_name', 'BookMyVakta', 'Organization display name on emails and PDFs'],
     ['customer_care_email', 'support@speakerbooker.in', 'Customer-care email included in payment instructions'],
     ['customer_care_phone', '+91 98200 10001', 'Customer-care phone included in payment instructions'],
     ['support_hours', 'Mon–Sat, 9:30 AM – 6:30 PM IST', 'Customer-care working hours'],

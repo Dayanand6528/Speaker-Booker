@@ -62,7 +62,7 @@ export function generateQuotationPdfBuffer({ quotation, customer, speaker, organ
   // Top Header Band
   rect(0, pageH - 102, pageW, 102, '0.09 0.11 0.16');
   rect(0, pageH - 106, pageW, 4, '0.84 0.68 0.12');
-  text(organization.organizationName || 'Speaker Booker', marginL, pageH - 48, { font: 'F2', size: 22, color: '1 1 1' });
+  text(organization.organizationName || 'BookMyVakta', marginL, pageH - 48, { font: 'F2', size: 22, color: '1 1 1' });
   text('OFFICIAL SPEAKER QUOTATION', marginL, pageH - 70, { font: 'F1', size: 9.5, color: '0.94 0.84 0.42' });
   text(`Quotation #: ${quotation.quotationNumber}`, pageW - 220, pageH - 48, { font: 'F2', size: 11, color: '1 1 1' });
   text(`Status: ${String(quotation.status || 'Draft').toUpperCase()}`, pageW - 220, pageH - 66, { font: 'F1', size: 9, color: '0.82 0.84 0.90' });
@@ -119,13 +119,20 @@ export function generateQuotationPdfBuffer({ quotation, customer, speaker, organ
     y -= 16;
   }
 
-  const subtotal = Number(quotation.speakerFee || 0)
+  const round2 = (n) => Math.round((Number(n || 0) + Number.EPSILON) * 100) / 100;
+  const subtotal = round2(
+    Number(quotation.speakerFee || 0)
     + Number(quotation.travelCharges || 0)
     + Number(quotation.accommodationCharges || 0)
-    + Number(quotation.otherCharges || 0);
+    + Number(quotation.otherCharges || 0)
+  );
   const taxPct = Number(quotation.taxPercent ?? 18);
-  const taxAmt = Number(quotation.taxAmount || 0);
-  const finalAmt = Number(quotation.finalAmount || subtotal + taxAmt);
+  const taxAmt = quotation.taxAmount !== undefined && quotation.taxAmount !== null
+    ? round2(quotation.taxAmount)
+    : round2(subtotal * (taxPct / 100));
+  const finalAmt = quotation.finalAmount !== undefined && quotation.finalAmount !== null
+    ? round2(quotation.finalAmount)
+    : round2(subtotal + taxAmt);
 
   y -= 4;
   text('Subtotal', marginL + 290, y, { font: 'F1', size: 10, color: '0.35 0.35 0.40' });

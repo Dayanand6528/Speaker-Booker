@@ -72,7 +72,6 @@ export async function renderMyBookings(container, { user, query, navigate, refre
           </div>
           <div class="flex-gap" style="flex-wrap:wrap">
             <a href="/speakers" class="btn btn-secondary btn-sm" data-link>Browse Speakers</a>
-            <a href="/request" class="btn btn-primary btn-sm" data-link>+ Request a Quotation</a>
           </div>
         </div>
 

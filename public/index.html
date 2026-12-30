@@ -4,159 +4,69 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" id="theme-color-meta" content="#fcfbe8" />
+  <meta name="theme-color" id="theme-color-meta" content="#0e1628" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-  <title>Speaker Booker — Curated Speaker Booking Platform</title>
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>BookMyVakta — Speakers, Personalities &amp; Influential Voices</title>
+  <meta name="description" content="Connecting colleges, institutions, organizations, and event planners with verified speakers and custom private quotations." />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="stylesheet" href="/styles.css?v=7.0" />
+  <link rel="stylesheet" href="/bookmyvakta.css?v=1.1" />
 </head>
 
 <body>
-  <!-- Full-screen 3s "Speaker Booker" intro animation (runs on every load & refresh) -->
-  <div id="sb-intro-overlay" class="sb-intro-overlay" aria-hidden="true" style="position:fixed;inset:0;z-index:99999;background:#090b14">
+  <!-- Full-screen 3s "BookMyVakta" intro animation -->
+  <div id="sb-intro-overlay" class="sb-intro-overlay" aria-hidden="true" style="position:fixed;inset:0;z-index:99999;background:#0a101d">
     <canvas id="sb-intro-canvas"></canvas>
   </div>
-  <script src="/js/intro.js?v=5.9"></script>
+  <script src="/js/intro.js?v=6.0"></script>
 
-  <header class="site-header">
-    <div class="container header-inner">
-      <div class="header-left">
-        <button type="button" class="hamburger-btn hamburger-merged" id="hamburger-btn" aria-label="Open navigation menu"
-          aria-expanded="false" title="Menu">
-          <svg class="ham-merged-svg" viewBox="0 0 44 44" width="44" height="44" aria-hidden="true">
-            <defs>
-              <linearGradient id="ham-mic-grad" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" class="ham-grad-a" />
-                <stop offset="55%" class="ham-grad-m" />
-                <stop offset="100%" class="ham-grad-b" />
-              </linearGradient>
-            </defs>
-            <!-- Top bar -->
-            <rect x="8.8" y="9.0" width="26.4" height="3.8" rx="1.9" class="ham-bar" />
-            <!-- Middle bar (slightly thicker, peeking cleanly on both sides of the mic badge) -->
-            <rect x="7.4" y="19.1" width="29.4" height="5.8" rx="2.9" class="ham-bar" />
-            <!-- Bottom bar -->
-            <rect x="8.8" y="31.2" width="26.4" height="3.8" rx="1.9" class="ham-bar" />
-            <!-- Circular golden microphone badge on the right side of the middle bar -->
-            <circle cx="28.4" cy="22" r="7.0" fill="url(#ham-mic-grad)" class="ham-mic-circle" />
-            <g class="ham-mic-glyph">
-              <rect x="26.6" y="17.5" width="3.6" height="5.4" rx="1.8" />
-              <path d="M24.95 21.15a3.45 3.45 0 0 0 6.9 0" fill="none" stroke-width="1.2" stroke-linecap="round" />
-              <path d="M28.4 24.6v1.65" fill="none" stroke-width="1.2" stroke-linecap="round" />
-              <path d="M26.35 26.3h4.1" fill="none" stroke-width="1.2" stroke-linecap="round" />
-            </g>
-          </svg>
+  <header class="site-header ph" id="site-header">
+    <div class="ph-inner">
+      <a href="/" class="ph-logo" data-link aria-label="BookMyVakta home">BookMyVakta</a>
+
+      <button type="button" class="ph-burger" id="hamburger-btn" aria-label="Open menu" aria-expanded="false" title="Menu">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
+          <circle cx="12" cy="5" r="2" />
+          <circle cx="12" cy="12" r="2" />
+          <circle cx="12" cy="19" r="2" />
+        </svg>
+      </button>
+
+      <nav class="ph-nav" aria-label="Main">
+        <a href="/speakers" data-nav-link="/speakers" data-link>Speakers</a>
+        <a href="/#categories" data-nav-link="/#categories" data-link>Categories</a>
+        <a href="/about" data-nav-link="/about" data-link>About</a>
+        <a href="/contact" data-nav-link="/contact" data-link>Contact</a>
+        <button type="button" class="ph-nav-btn" id="header-shortlist-btn">
+          My shortlist <span class="ph-sl-badge" id="header-shortlist-count" style="display:none">0</span>
         </button>
-
-        <a href="/" class="brand" data-link>
-          <span class="brand-text">Speaker<span>Booker</span></span>
-        </a>
-      </div>
-
-      <div class="header-actions" id="header-actions">
-        <button type="button" class="cmd-trigger" id="cmd-trigger" title="Search & Quick Actions (Ctrl+K)"
-          aria-label="Open command palette">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="11" cy="11" r="7" />
-            <path d="m20 20-3.5-3.5" />
-          </svg>
-          <span class="cmd-trigger-label">Search…</span>
-          <kbd>Ctrl K</kbd>
-        </button>
-        <button type="button" class="icon-btn" id="theme-toggle" title="Toggle theme"
-          aria-label="Toggle theme"></button>
-        <div id="auth-controls" class="auth-controls"></div>
-      </div>
+        <div id="auth-controls" class="ph-user-wrap"></div>
+        <a href="/request" class="bmv-btn ph-cta" data-link>Request a Quotation</a>
+      </nav>
     </div>
   </header>
 
-  <!-- Left-hand side slide-out navigation drawer -->
-  <div id="left-nav-root"></div>
-
   <main id="app" class="app-main" tabindex="-1">
-    <div class="container page-loading">Loading Speaker Booker…</div>
+    <div class="container page-loading">Loading BookMyVakta…</div>
   </main>
 
-  <footer class="site-footer" role="contentinfo">
-    <div class="container">
-      <div class="footer-grid">
-        <div class="footer-brand-col">
-          <a href="/" class="brand brand-sm" data-link>
-            <span class="brand-mark brand-mark-sm" aria-hidden="true">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"
-                stroke-linecap="round" stroke-linejoin="round">
-                <rect x="9" y="2" width="6" height="12" rx="3" />
-                <path d="M5 10a7 7 0 0 0 14 0" />
-                <path d="M12 17v4M8 21h8" />
-              </svg>
-            </span>
-            <span class="brand-text">Speaker<span>Booker</span></span>
-          </a>
-          <p class="footer-note">
-            Curated keynote bureau powered by EvolveX It Solutions. Every engagement is personally reviewed, allocated,
-            and confirmed by our Admin — never auto-booked.
-          </p>
-          <div class="footer-pills">
-            <span class="footer-pill">India &bull; INR (₹)</span>
-          </div>
-          <div class="footer-cta-row">
-            <a href="/request" class="btn btn-primary btn-sm" data-link>Request a Quotation</a>
-            <a href="/speakers" class="btn btn-secondary btn-sm" data-link>Browse Speakers</a>
-          </div>
-        </div>
-
-        <div class="footer-col">
-          <h4 class="footer-heading">Explore</h4>
-          <ul class="footer-list">
-            <li><a href="/" data-link>Home</a></li>
-            <li><a href="/speakers" data-link>Speaker Directory</a></li>
-            <li><a href="/request" data-link>Request a Quotation</a></li>
-            <li><a href="/about" data-link>About Us</a></li>
-            <li><a href="/contact" data-link>Contact Us</a></li>
-          </ul>
-        </div>
-
-        <div class="footer-col">
-          <h4 class="footer-heading">Portal</h4>
-          <ul class="footer-list">
-            <li><a href="/auth/login" data-link>Sign In / Sign Up</a></li>
-            <li><a href="/my-bookings" data-link>My Bookings</a></li>
-            <li><button type="button" class="footer-list-btn" id="footer-cmd-btn">Quick Search <kbd>Ctrl K</kbd></button></li>
-            <li><button type="button" class="footer-list-btn" id="footer-theme-toggle" aria-label="Toggle theme">Theme: <span id="footer-theme-label">Lemon</span></button></li>
-          </ul>
-        </div>
-
-        <div class="footer-col">
-          <h4 class="footer-heading">Legal</h4>
-          <ul class="footer-list">
-            <li><a href="/legal/privacy" data-link>Privacy Policy</a></li>
-            <li><a href="/legal/terms" data-link>Terms &amp; Conditions</a></li>
-            <li><a href="/legal/refunds" data-link>Cancellation &amp; Refunds</a></li>
-            <li><a href="/legal/speaker-agreement" data-link>Speaker Agreement</a></li>
-            <li><a href="/legal/data-deletion" data-link>Data Deletion Policy</a></li>
-          </ul>
-        </div>
-
-        <div class="footer-col">
-          <h4 class="footer-heading">Support</h4>
-          <ul class="footer-list">
-            <li><a href="/legal/contact" data-link>Contact &amp; Grievance</a></li>
-            <li><a href="/legal/code-of-conduct" data-link>Code of Conduct</a></li>
-            <li><a href="/legal/cookies" data-link>Cookie Policy</a></li>
-            <li><a href="/legal/guidelines" data-link>Community Guidelines</a></li>
-            <li><a href="/legal/disclaimer" data-link>TEDx Disclaimer</a></li>
-          </ul>
-        </div>
-      </div>
-
-      <div class="footer-bottom">
-        <p class="footer-copy">
-          &copy; 2026 <strong>Speaker Booker</strong> &bull; Powered by EvolveX It Solutions.
-        </p>
-        <div class="footer-bottom-actions">
-          <span class="footer-compliance">DPDP Act 2023 &bull; IT Act 2000</span>
-        </div>
+  <footer class="site-footer bmv-pf bmv-pf-minimal" role="contentinfo">
+    <div class="bmv-pf-in">
+      <div class="bmv-fine" style="margin-top:0">
+        <p style="margin:0">&copy; 2026 BookMyVakta. All rights reserved.</p>
+        <nav class="bmv-legal-links" aria-label="Legal">
+          <a href="/legal/privacy" data-link>Privacy Policy</a>
+          <a href="/legal/terms" data-link>Terms &amp; Conditions</a>
+          <a href="/legal/refunds" data-link>Cancellation &amp; Refund Policy</a>
+          <a href="/legal/speaker-agreement" data-link>Speaker Agreement</a>
+          <a href="/legal/cookies" data-link>Cookie Policy</a>
+          <a href="/legal/data-deletion" data-link>Data Deletion Policy</a>
+          <a href="/legal/code-of-conduct" data-link>Code of Conduct</a>
+          <a href="/legal/guidelines" data-link>Community Guidelines</a>
+          <a href="/legal/disclaimer" data-link>Disclaimer</a>
+          <a href="/legal/contact" data-link>Contact &amp; Grievance</a>
+        </nav>
       </div>
     </div>
   </footer>
@@ -168,7 +78,7 @@
   <div id="chart-tooltip" class="chart-tooltip hidden"></div>
   <div id="toast-root" class="toast-root" aria-live="polite"></div>
 
-  <script type="module" src="/js/app.js?v=7.0"></script>
+  <script type="module" src="/js/app.js?v=8.1"></script>
 </body>
 
 </html>

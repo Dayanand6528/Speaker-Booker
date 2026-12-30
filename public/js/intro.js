@@ -64,9 +64,9 @@
     octx.textBaseline = 'middle';
     octx.textAlign = 'left';
 
-    const word1 = 'Speaker';
-    let gap = fontSize * 0.28;
-    const word2 = 'Booker';
+    const word1 = 'BookMy';
+    let gap = fontSize * 0.02;
+    const word2 = 'Vakta';
     let w1 = octx.measureText(word1).width;
     let w2 = octx.measureText(word2).width;
     let totalW = w1 + gap + w2;
@@ -75,23 +75,23 @@
       fontSize = Math.max(20, Math.floor(fontSize * (maxSafeW / totalW)));
       fontSpec = `800 ${fontSize}px "Inter", "Segoe UI", system-ui, -apple-system, sans-serif`;
       octx.font = fontSpec;
-      gap = fontSize * 0.28;
+      gap = fontSize * 0.02;
       w1 = octx.measureText(word1).width;
       w2 = octx.measureText(word2).width;
       totalW = w1 + gap + w2;
     }
     const startX = cx - totalW / 2;
 
-    // Contrasting vibrant colors: "Speaker" electric cyan->indigo, "Booker" glowing amber->orange
+    // Refined BookMyVakta palette: ivory-white "BookMy" + burnished gold "Vakta"
     const grad1 = octx.createLinearGradient(startX, cy - fontSize * 0.5, startX + w1, cy + fontSize * 0.5);
-    grad1.addColorStop(0, '#38bdf8');
-    grad1.addColorStop(0.55, '#60a5fa');
-    grad1.addColorStop(1, '#a78bfa');
+    grad1.addColorStop(0, '#f7f5f0');
+    grad1.addColorStop(0.55, '#e6e1d7');
+    grad1.addColorStop(1, '#ffffff');
 
     const grad2 = octx.createLinearGradient(startX + w1 + gap, cy - fontSize * 0.5, startX + totalW, cy + fontSize * 0.5);
-    grad2.addColorStop(0, '#fbbf24');
-    grad2.addColorStop(0.5, '#ff7b1c');
-    grad2.addColorStop(1, '#f43f5e');
+    grad2.addColorStop(0, '#d8c199');
+    grad2.addColorStop(0.5, '#c8ad7f');
+    grad2.addColorStop(1, '#b59257');
 
     octx.fillStyle = grad1;
     octx.fillText(word1, startX, cy);
